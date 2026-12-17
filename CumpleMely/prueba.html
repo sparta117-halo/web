@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Prueba · el cuento dentro de la cabaña</title>
+<style>html,body{margin:0;height:100%;background:#050a18}iframe{border:0;width:100%;height:100%;display:block}</style>
+</head>
+<body>
+<!-- Atajo de prueba: abre la página directamente dentro de la cabaña (árbol, regalos y pared de fotos).
+     En la página normal se llega leyendo el cuento hasta el final, cerrándolo y tocando la puerta de la cabaña.
+     Las canciones se buscan en esta carpeta y en la carpeta de arriba (Descargas). -->
+<iframe id="f" allow="autoplay; fullscreen" src="index.html#cabana"></iframe>
+<script>
+const f = document.getElementById('f');
+let n = 0;
+const tell = () => {
+  if (f.contentWindow) for (const b of [location.href, new URL('../', location.href).href]) f.contentWindow.postMessage({ songBase: b }, '*');
+  if (++n < 40) setTimeout(tell, 500);
+};
+f.addEventListener('load', tell);
+f.focus();
+</script>
+</body>
+</html>
