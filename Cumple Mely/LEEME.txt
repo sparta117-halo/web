@@ -1,0 +1,27 @@
+Cuento de cumpleaños bajo la nieve — para Mely
+
+Archivos:
+  index.html  -> la página (ábrela en Chrome o Edge, con internet, para que cargue el 3D)
+  prueba.html -> atajo para probar: abre la página directamente dentro de la cabaña
+  fotos\      -> las fotos para la pared de la cabaña
+
+Recorrido:
+  Se abre el libro, se lee hasta la última página y se cierra. Entonces se enciende
+  un caminito de luces hasta la cabaña y su puerta empieza a brillar. Al tocar la puerta,
+  se entra: árbol con regalos, pastel, chimenea y una pared llena de cuadros con sus fotos.
+  Tocar una foto la acerca; "Volver al valle" regresa afuera.
+  Atajos para probar: index.html#camino (ya con el caminito) e index.html#cabana (ya adentro).
+
+Fotos:
+  Pon las fotos dentro de la carpeta "fotos" (junto a index.html), con su nombre original.
+  Las tres primeras van en los cuadros grandes. Para agregar más, escribe su nombre
+  al inicio del código, en la lista FOTOS ("Personaliza aquí"); ocupan los cuadros chicos.
+
+Música:
+  Pon junto a index.html las dos canciones, con su nombre corto o con el original:
+    snowman.mp3        o  Sia - Snowman [Official Video].mp3.mpeg
+    last-christmas.mp3 o  Wham! - Last Christmas (Official Video).mp3.mpeg
+  Suenan con el primer toque en la página; el botón del altavoz las apaga y las prende.
+  Si no están, suena una cajita de música con villancicos.
+
+Nombre: se cambia al inicio del código, en "Personaliza aquí" (NAME y FULL).
