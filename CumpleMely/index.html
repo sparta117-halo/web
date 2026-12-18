@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050a18">
 <title>Cuento de cumpleaños bajo la nieve</title>
 <meta name="claude:search" content="Escena 3D de invierno para felicitar un cumpleaños con estilo navideño: un libro de cuentos rojo y dorado yace sobre la nieve junto a un lago que refleja montañas nevadas y auroras boreales verdes, con rocas nevadas, pinos, un árbol de navidad, una cabaña de troncos con chimenea humeante, una pequeña aldea navideña con casitas iluminadas y un árbol en la plaza, un muñeco de nieve que saluda con su brazo de ramita, nieve cayendo y la silueta del trineo de Santa con sus renos que sale de detrás de una montaña y se esconde tras otra. Estilo de jardín nocturno: montañas suaves color lila, pinos en pisos con nieve y árboles de copa redonda, un camino de piedras con faroles de piedra encendidos, hierba escarchada con campanillas blancas, luciérnagas y farolillos de papel que suben al cielo violeta. Una luna llena con halo y nubes que pasan, y música de fondo (canciones propias si están junto a la página, si no villancicos en cajita de música) con un botón para silenciarla. Se arrastra para mirar el paisaje en 360 grados desde encima del libro semienterrado en la nieve. Al tocar el libro se abre y se pueden pasar sus páginas para leer un relato de cumpleaños ilustrado, con música de caja de música. Tarjeta de felicitación animada, libro de cuentos interactivo.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -39,6 +40,30 @@ button:disabled{opacity:.4;cursor:default}
 #gal .ph{position:absolute;left:0;top:0;overflow:hidden;background:#2a2460}
 #gal .ph img{width:100%;height:100%;object-fit:cover;display:block;filter:brightness(.95) saturate(.96)}
 @media (prefers-reduced-motion:reduce){#hint,#close.glowbtn{animation:none}}
+/* celulares: mismos estilos, acomodados al espacio (y lejos del notch y la barra de inicio) */
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#sound{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right))}
+#inside{top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left))}
+nav{bottom:calc(clamp(14px,4vh,36px) + env(safe-area-inset-bottom))}
+#hint{bottom:calc(clamp(22px,7vh,64px) + env(safe-area-inset-bottom))}
+nav.one{display:grid;grid-template-columns:auto 1fr auto;gap:10px 8px;max-width:460px;margin:0 auto}
+nav.one #pg{min-width:0}
+nav.one #close{grid-column:1/-1;justify-self:center}
+@media (max-width:560px){
+  header{padding-top:max(clamp(18px,5vh,48px),env(safe-area-inset-top))}
+  header p{font-size:17px;max-width:21em}
+  #hint{font-size:16px;padding:9px 18px}
+  button{font-size:17px;padding:0 16px}
+  #pg{font-size:16px}
+  #sound button{width:44px;height:44px}
+}
+@media (max-height:500px){
+  header{padding-top:10px}
+  h1{font-size:clamp(30px,6vw,52px)}
+  header p{font-size:16px}
+  nav{bottom:calc(8px + env(safe-area-inset-bottom))}
+  #hint{bottom:calc(12px + env(safe-area-inset-bottom));font-size:16px}
+}
 </style>
 </head>
 <body>
@@ -86,7 +111,13 @@ const CABANA = /cabana/.test(location.hash + location.search), CAMINO = /camino/
 if (!window.THREE) { $('load').textContent = 'No se pudo cargar la escena 3D.'; }
 else (async () => {
 const T = THREE, V3 = T.Vector3, PI = Math.PI;
-const DPR = Math.min(devicePixelRatio || 1, 2);
+// celular/tablet: misma escena, pero dibujada con la nitidez justa para que vaya fluida
+const MOBILE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+const DPR = Math.min(devicePixelRatio || 1, MOBILE ? 1.5 : 2);
+let PR = DPR; const PR_MIN = Math.min(DPR, 1), RT_K = MOBILE ? .5 : .6;
+// tamaños de partículas en píxeles: se reajustan si la resolución baja sola por rendimiento
+const SIZED = [];
+const psz = v => { const u = { value: v * PR, base: v }; SIZED.push(u); return u; };
 
 /* ---------- utilidades ---------- */
 const hash = (x, y) => { const h = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return h - Math.floor(h); };
@@ -153,13 +184,14 @@ await Promise.race([
 
 /* ---------- renderer / escena ---------- */
 const renderer = new T.WebGLRenderer({ canvas: $('c'), antialias: true });
-renderer.setPixelRatio(DPR);
+renderer.setPixelRatio(PR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputEncoding = T.sRGBEncoding;
 renderer.toneMapping = T.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;   // las sombras solo se recalculan cuando algo se mueve (ver el bucle)
 const ANI = renderer.capabilities.getMaxAnisotropy();
 
 const scene = new T.Scene();
@@ -184,7 +216,7 @@ function twinkle(n, posFn, size, color, atten) {
   g.setAttribute('aP', new T.BufferAttribute(ph, 1));
   const m = new T.ShaderMaterial({
     transparent: true, depthWrite: false, blending: T.AdditiveBlending,
-    uniforms: { uT: U.time, uSize: { value: size * DPR }, uC: { value: new T.Color(color) } },
+    uniforms: { uT: U.time, uSize: psz(size), uC: { value: new T.Color(color) } },
     vertexShader: `uniform float uT,uSize;attribute float aS,aP;varying float vA;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);
       vA=.25+.75*pow(.5+.5*sin(uT*(.8+aS*2.2)+aP*7.),4.);gl_PointSize=uSize*aS${atten ? '*(300./-mv.z)' : ''};gl_Position=projectionMatrix*mv;}`,
     fragmentShader: `uniform vec3 uC;varying float vA;void main(){float d=length(gl_PointCoord-.5);float a=smoothstep(.5,0.,d);gl_FragColor=vec4(uC*a*vA,1.);}`
@@ -331,7 +363,7 @@ scene.add(aurora(260, 35, 90, 1.3, 2.4, 0x4dff8a, 0x9a6bff, 9.1, 25, -15));
 }
 
 /* lago espejo */
-const rt = new T.WebGLRenderTarget(Math.round(innerWidth * DPR * .6), Math.round(innerHeight * DPR * .6), { minFilter: T.LinearFilter, magFilter: T.LinearFilter });
+const rt = new T.WebGLRenderTarget(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K), { minFilter: T.LinearFilter, magFilter: T.LinearFilter });
 const mirrorCam = new T.PerspectiveCamera(), texMat = new T.Matrix4(), clipAbove = [new T.Plane(new V3(0, 1, 0), -LAKE.y)];
 const lake = new T.Mesh(new T.CircleGeometry(1, 96).rotateX(-PI / 2), new T.ShaderMaterial({
   transparent: true,
@@ -734,7 +766,7 @@ const chimTop = new V3(), DOOR = {};
     P.forEach((p, i) => { pa.set([p.x, p.y, p.z], i * 3); ca.set(C ? C[i] : [1, .7, .35], i * 3); });
     g.setAttribute('position', new T.BufferAttribute(pa, 3)); g.setAttribute('aC', new T.BufferAttribute(ca, 3));
     const m = new T.Points(g, new T.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: { value: size * DPR }, uTw: { value: tw } },
+      transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: psz(size), uTw: { value: tw } },
       vertexShader: `uniform float uT,uSize,uTw;attribute vec3 aC;varying vec3 vC;varying float vA;void main(){vC=aC;vec4 mv=modelViewMatrix*vec4(position,1.);
         vA=1.-uTw+uTw*(.5+.5*sin(uT*2.5+position.x*9.+position.z*7.));gl_PointSize=max(2.5,uSize*(300./-mv.z));gl_Position=projectionMatrix*mv;}`,
       fragmentShader: `varying vec3 vC;varying float vA;void main(){float d=length(gl_PointCoord-.5);float a=pow(smoothstep(.5,0.,d),1.6);gl_FragColor=vec4(vC*a*vA*1.4,1.);}`
@@ -775,7 +807,7 @@ const waveArm = new T.Group();
 
 /* jardín nocturno: camino de piedras, faroles de piedra, hierba escarchada con campanillas, luciérnagas y farolillos en el cielo */
 {
-  const pointsMat = (vs, fs, size) => new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: { value: size * DPR } }, vertexShader: vs, fragmentShader: fs });
+  const pointsMat = (vs, fs, size) => new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: psz(size) }, vertexShader: vs, fragmentShader: fs });
   const cloud = (arrs, mat) => {
     const g = new T.BufferGeometry();
     for (const [k, a, n] of arrs) g.setAttribute(k, new T.BufferAttribute(new Float32Array(a), n));
@@ -952,7 +984,7 @@ const SLEIGH = (() => {
   g.setAttribute('aP', new T.BufferAttribute(ph, 1));
   const pts = new T.Points(g, new T.ShaderMaterial({
     transparent: true, depthWrite: false,
-    uniforms: { uT: U.time, uSize: { value: .09 * DPR }, uK: { value: reduce ? .25 : 1 } },
+    uniforms: { uT: U.time, uSize: psz(.09), uK: { value: reduce ? .25 : 1 } },
     vertexShader: `uniform float uT,uSize,uK;attribute float aV,aP;varying float vF;void main(){vec3 p=position;
       p.y=mod(p.y-uT*aV*uK,28.)-2.;p.x+=sin(uT*.5*uK+aP)*.7;p.z+=cos(uT*.37*uK+aP*1.3)*.5;
       vec4 mv=modelViewMatrix*vec4(p,1.);vF=clamp(1.-(-mv.z)/60.,0.,1.);
@@ -1264,7 +1296,7 @@ const readLight = new T.PointLight(0xffd08a, .7, 7, 2); readLight.position.copy(
 const SN = 500, sPos = new Float32Array(SN * 3), sVel = new Float32Array(SN * 3), sLife = new Float32Array(SN);
 const sGeo = new T.BufferGeometry(); sGeo.setAttribute('position', new T.BufferAttribute(sPos, 3)); sGeo.setAttribute('aL', new T.BufferAttribute(sLife, 1));
 const sparks = new T.Points(sGeo, new T.ShaderMaterial({
-  transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uSize: { value: .14 * DPR } },
+  transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uSize: psz(.14) },
   vertexShader: `uniform float uSize;attribute float aL;varying float vL;void main(){vL=aL;vec4 mv=modelViewMatrix*vec4(position,1.);gl_PointSize=uSize*(300./-mv.z)*(.4+aL);gl_Position=projectionMatrix*mv;}`,
   fragmentShader: `varying float vL;void main(){float d=length(gl_PointCoord-.5);float a=smoothstep(.5,0.,d)*vL;gl_FragColor=vec4(vec3(1.,.82,.45)*a*1.4,1.);}`
 }));
@@ -1418,7 +1450,7 @@ function buildInterior() {
     for (let i = 0; i < n; i++) { sp.set([(Math.random() - .5) * w * 2.2, Math.random(), -.3 - Math.random() * 1.2], i * 3); sa[i] = Math.random() * 10; }
     const sg = new T.BufferGeometry(); sg.setAttribute('position', new T.BufferAttribute(sp, 3)); sg.setAttribute('aP', new T.BufferAttribute(sa, 1));
     const fall = new T.Points(sg, new T.ShaderMaterial({
-      transparent: true, depthWrite: false, uniforms: { uT: U.time, uSize: { value: .035 * DPR }, uY: { value: new T.Vector2(y0 - .4, hh + 1.2) } },
+      transparent: true, depthWrite: false, uniforms: { uT: U.time, uSize: psz(.035), uY: { value: new T.Vector2(y0 - .4, hh + 1.2) } },
       vertexShader: `uniform float uT,uSize;uniform vec2 uY;attribute float aP;void main(){vec3 p=position;p.y=uY.x+fract(p.y-uT*(.05+fract(aP)*.05))*uY.y;
         p.x+=sin(uT*.8+aP)*.06;vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=uSize*(300./-mv.z)*(.6+fract(aP*7.)*.8);gl_Position=projectionMatrix*mv;}`,
       fragmentShader: `void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(vec3(.92,.95,1.),smoothstep(.5,.1,d)*.9);}`
@@ -1458,7 +1490,7 @@ function buildInterior() {
   for (let i = 0; i < EM; i++) { ep.push(wx - .42 + (Math.random() - .5) * .3, fy + .3, fzc + (Math.random() - .5) * .8); eph.push(Math.random() * 10); }
   const eg = new T.BufferGeometry(); eg.setAttribute('position', new T.BufferAttribute(new Float32Array(ep), 3)); eg.setAttribute('aP', new T.BufferAttribute(new Float32Array(eph), 1));
   const embers = new T.Points(eg, new T.ShaderMaterial({
-    transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: { value: .05 * DPR } },
+    transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: psz(.05) },
     vertexShader: `uniform float uT,uSize;attribute float aP;varying float vA;void main(){vec3 p=position;float l=fract(uT*(.35+fract(aP)*.3)+aP);
       p.y+=l*1.1;p.x+=sin(uT*3.+aP*5.)*.05*l;p.z+=cos(uT*2.+aP*3.)*.08*l;vA=(1.-l)*(.6+.4*sin(uT*20.+aP*9.));
       vec4 mv=modelViewMatrix*vec4(p,1.);gl_PointSize=uSize*(300./-mv.z);gl_Position=projectionMatrix*mv;}`,
@@ -1634,7 +1666,7 @@ function buildInterior() {
     run(cx - ex, cz - ez, cx + ex, cz - ez); run(cx + ex, cz - ez, cx + ex, cz + ez); run(cx + ex, cz + ez, cx - ex, cz + ez); run(cx - ex, cz + ez, cx - ex, cz - ez);
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setAttribute('aC', new T.BufferAttribute(new Float32Array(C), 3));
     const pts = new T.Points(g, new T.ShaderMaterial({
-      transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: { value: .09 * DPR } },
+      transparent: true, depthWrite: false, blending: T.AdditiveBlending, uniforms: { uT: U.time, uSize: psz(.09) },
       vertexShader: `uniform float uT,uSize;attribute vec3 aC;varying vec3 vC;varying float vA;void main(){vC=aC;vA=.55+.45*sin(uT*2.+position.x*7.+position.z*5.);vec4 mv=modelViewMatrix*vec4(position,1.);gl_PointSize=max(3.,uSize*(300./-mv.z));gl_Position=projectionMatrix*mv;}`,
       fragmentShader: `varying vec3 vC;varying float vA;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(vC*pow(smoothstep(.5,0.,d),1.5)*vA*1.6,1.);}`
     }));
@@ -1714,6 +1746,7 @@ function buildInterior() {
     const gl = new T.PointLight(0xffdcaa, 1.2, 7.5, 2); gl.position.set(gx, fy + 2.7, wz + 1.6); room.add(gl);
     INSIDE.cam = new V3(cx - .1, fy + 1.62, cz + hz - .9);
     INSIDE.look = new V3(cx - .35, fy + 1.9, wz);
+    INSIDE.gal = new V3(gx, fy + 1.95, wz);   // centro de la pared de fotos (en pantalla vertical se mira hacia acá)
   }
   room.updateMatrixWorld(true);
 }
@@ -1766,7 +1799,7 @@ function galUpdate() {
 }
 
 /* ================= interacción ================= */
-let state = 'intro', spread = 0, busy = false, now = 0;
+let state = 'intro', spread = 0, busy = false, now = 0, flipTo = 0;
 // quest: el cuento ya se leyó entero y se cerró → se enciende el caminito hasta la puerta de la cabaña
 let quest = false, finished = false, focus = -1, inYaw = 0, inPitch = 0, inYawT = 0, inPitchT = 0;
 const tweens = [];
@@ -1780,10 +1813,33 @@ function introCam() {
   goalPos.set(BC.x - dx * ORB.r, BC.y + ORB.h, BC.z - dz * ORB.r);
   goalLook.set(goalPos.x + dx * cp * 10, goalPos.y + Math.sin(pitch) * 10, goalPos.z + dz * cp * 10);
 }
+/* pantalla vertical (celular): el ángulo de visión se abre un poco para que no se vea todo recortado a los lados */
+function vf(f) {
+  const a = camera.aspect; if (a >= 1) return f;
+  return Math.atan(Math.tan(f * PI / 360) * Math.pow(1 / a, .7)) * 360 / PI;
+}
+/* en el celular parado el libro se lee de a una página, grande y nítida */
+const single = () => innerWidth / innerHeight < .8;
+const compact = () => single() || innerHeight < 560 || innerWidth < 760;
+let side = 0;   // 0 = página izquierda, 1 = derecha (solo en modo de una página)
 function readCam() {
   const t = book.localToWorld(new V3(0, CT + BH * .5, 0));
-  const tv = Math.tan(25 * PI / 180), dist = Math.max(1.25 / tv, 1.5 / (tv * camera.aspect)) * 1.05;
-  goalLook.copy(t); goalPos.copy(t).add(new V3(0, .94, .34).normalize().applyAxisAngle(new V3(0, 1, 0), REST.ry).multiplyScalar(dist));
+  const dir = new V3(0, .94, .34).normalize().applyAxisAngle(new V3(0, 1, 0), REST.ry);
+  if (!compact()) {
+    const tv = Math.tan(25 * PI / 180), dist = Math.max(1.25 / tv, 1.5 / (tv * camera.aspect)) * 1.05;
+    goalLook.copy(t); goalPos.copy(t).addScaledVector(dir, dist); return;
+  }
+  // encaja el libro (o una página) en el espacio libre entre el botón de música y los botones de abajo
+  const one = single(), hw = one ? W / 2 + .05 : W + .1, hh = one ? D / 2 + .04 : D / 2 + .12;
+  if (one) t.copy(book.localToWorld(new V3(side ? W / 2 : -W / 2, CT + BH, 0)));
+  const top = 66, bot = Math.max(20, innerHeight - $('nav').getBoundingClientRect().top + 8), side0 = 10;
+  const tv = Math.tan(vf(50) * PI / 360), hu = (innerHeight - top - bot) / innerHeight, wu = (innerWidth - 2 * side0) / innerWidth;
+  const dist = Math.max(hh / (tv * hu), hw / (tv * camera.aspect * wu));
+  goalLook.copy(t); goalPos.copy(t).addScaledVector(dir, dist);
+  // corre la vista para que el libro quede centrado en ese espacio y no debajo de los botones
+  const fwd = dir.clone().negate(), right = fwd.clone().cross(new V3(0, 1, 0)).normalize(), up = right.cross(fwd).normalize();
+  const s = (top - bot) / innerHeight * dist * tv;
+  goalPos.addScaledVector(up, s); goalLook.addScaledVector(up, s);
 }
 /* dentro de la cabaña: se mira desde la entrada; tocar un cuadro acerca la vista */
 const tmpV = new V3();
@@ -1791,10 +1847,10 @@ function insideCam() {
   const f = INSIDE.frames[focus];
   if (f) {
     const c = f.group.localToWorld(tmpV.set(0, 0, .04)).clone(), n = new V3(0, 0, 1).transformDirection(f.group.matrixWorld);
-    const tv = Math.tan(fovT * PI / 360), dist = Math.max(f.fh / .78 / (2 * tv), f.fw / .8 / (2 * tv * camera.aspect));
+    const tv = Math.tan(vf(fovT) * PI / 360), dist = Math.max(f.fh / .78 / (2 * tv), f.fw / .8 / (2 * tv * camera.aspect));
     goalLook.copy(c); goalPos.copy(c).addScaledVector(n, dist); return;
   }
-  const b = tmpV.copy(INSIDE.look).sub(INSIDE.cam), y = Math.atan2(b.x, -b.z) + inYaw, p = Math.atan2(b.y, Math.hypot(b.x, b.z)) + inPitch;
+  const b = tmpV.copy(INSIDE.look).lerp(INSIDE.gal, clamp((1 - camera.aspect) * 1.6, 0, 1)).sub(INSIDE.cam), y = Math.atan2(b.x, -b.z) + inYaw, p = Math.atan2(b.y, Math.hypot(b.x, b.z)) + inPitch;
   goalPos.copy(INSIDE.cam); goalLook.set(goalPos.x + Math.sin(y) * Math.cos(p) * 5, goalPos.y + Math.sin(p) * 5, goalPos.z - Math.cos(y) * Math.cos(p) * 5);
 }
 const setCam = (p, l) => { camPos.copy(p); goalPos.copy(p); camLook.copy(l); goalLook.copy(l); };
@@ -1805,7 +1861,7 @@ const TR = (() => {
   const s = new V3(BC.x, 0, BC.z).lerp(TRAIL_KEYS[0], .45); s.y = groundH(s.x, s.z) + .14;
   return new T.CatmullRomCurve3([s, ...TRAIL_KEYS, ...DOOR.path]).getSpacedPoints(400);
 })();
-const trailU = { uT: U.time, uR: { value: 0 }, uSize: { value: .34 * DPR } };
+const trailU = { uT: U.time, uR: { value: 0 }, uSize: psz(.34) };
 // sobre la nieve blanca una luz aditiva se pierde: estas lucecitas se pintan doradas, con centro claro y halo anaranjado
 const GOLD_FS = `varying float vA;void main(){float d=length(gl_PointCoord-.5);float core=smoothstep(.2,0.,d),halo=smoothstep(.5,.05,d);
   gl_FragColor=vec4(mix(vec3(1.,.5,.1),vec3(1.,.93,.65),core),clamp((halo*.6+core)*vA,0.,1.));}`;
@@ -1828,7 +1884,7 @@ const MOTES = 46, mPos = new Float32Array(MOTES * 3), mA = new Float32Array(MOTE
 const motes = (() => {
   const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(mPos, 3)); g.setAttribute('aA', new T.BufferAttribute(mA, 1));
   const pts = new T.Points(g, new T.ShaderMaterial({
-    transparent: true, depthWrite: false, uniforms: { uSize: { value: .24 * DPR } },
+    transparent: true, depthWrite: false, uniforms: { uSize: psz(.24) },
     vertexShader: `uniform float uSize;attribute float aA;varying float vA;void main(){vA=aA;vec4 mv=modelViewMatrix*vec4(position,1.);gl_PointSize=uSize*(300./-mv.z);gl_Position=projectionMatrix*mv;}`,
     fragmentShader: GOLD_FS
   }));
@@ -1887,7 +1943,7 @@ function goToDoor() {
 function enterCabin(instant) {
   if (!INSIDE.room) buildInterior();
   setOutside(false);
-  state = 'inside'; focus = -1; inYaw = inYawT = inPitch = inPitchT = 0; fovT = camera.fov = 50; camera.updateProjectionMatrix();
+  state = 'inside'; focus = -1; inYaw = inYawT = inPitch = inPitchT = 0; fovT = 50; camera.fov = vf(50); camera.updateProjectionMatrix();
   insideCam(); setCam(goalPos, goalLook);
   if (!instant) camPos.add(tmpV.copy(INSIDE.cam).sub(INSIDE.look).setY(0).normalize().multiplyScalar(.6));   // entra deslizándose
   ui();
@@ -1898,7 +1954,7 @@ function leaveCabin() {
   state = 'leaving'; focus = -1; ui();
   tween(.8, e => { fade.style.opacity = ease(e); }, () => {
     setOutside(true); DOOR.pivot.rotation.y = 0;
-    state = 'intro'; startQuest(true); introCam(); setCam(goalPos, goalLook); camera.fov = fovT; camera.updateProjectionMatrix(); ui();
+    state = 'intro'; startQuest(true); introCam(); setCam(goalPos, goalLook); camera.fov = vf(fovT); camera.updateProjectionMatrix(); ui();
     tween(1.2, e => { fade.style.opacity = 1 - ease(e); });
   });
 }
@@ -1910,10 +1966,21 @@ function ui() {
   hint.textContent = state === 'inside' ? (focus >= 0 ? 'Toca otra vez para volver a mirar la cabaña' : 'Arrastra para mirar la cabaña · toca una foto para verla de cerca')
     : quest ? 'Sigue el caminito de luces y toca la puerta de la cabaña' : HINT0;
   $('inside').classList.toggle('hide', state !== 'inside');
-  $('close').classList.toggle('glowbtn', spread === N - 1);
+  const one = single(), sp = busy ? flipTo : spread;   // mientras la hoja gira ya se muestra la página a la que va
+  $('close').classList.toggle('glowbtn', sp === N - 1 && (!one || side === 1));
   nav.classList.toggle('hide', state !== 'reading');
-  $('pg').textContent = `Páginas ${spread * 2 + 1}–${spread * 2 + 2} de ${N * 2}`;
-  $('prev').disabled = spread === 0; $('next').disabled = spread === N - 1;
+  nav.classList.toggle('one', one);
+  $('pg').textContent = one ? `Página ${sp * 2 + side + 1} de ${N * 2}` : `Páginas ${sp * 2 + 1}–${sp * 2 + 2} de ${N * 2}`;
+  $('prev').disabled = sp === 0 && (!one || side === 0); $('next').disabled = sp === N - 1 && (!one || side === 1);
+}
+// avanzar/retroceder: con dos páginas a la vista se da vuelta la hoja; con una, primero se pasa a la de al lado
+function go(dir) {
+  if (state !== 'reading' || busy) return;
+  if (!single()) return flip(dir);
+  if (dir > 0 && side === 0) { side = 1; readCam(); ui(); return; }
+  if (dir < 0 && side === 1) { side = 0; readCam(); ui(); return; }
+  const to = spread + dir; if (to < 0 || to >= N) return;
+  side = dir > 0 ? 0 : 1; flip(dir); readCam(); ui();
 }
 function setOpen(e) {
   hinge.rotation.z = e * PI; hinge.position.y = lerp(CT + BH, CT + .004, e);
@@ -1929,7 +1996,7 @@ function setOpen(e) {
 const vig = $('vig');
 const LIT = { hemi: hemi.intensity, moon: moon.intensity, aur: auroraLight.intensity, exp: renderer.toneMappingExposure };
 function openBook() {
-  if (state !== 'intro') return; state = 'opening'; drag = null; fovT = 50; ui(); readCam();
+  if (state !== 'intro') return; state = 'opening'; drag = null; fovT = 50; side = 0; ui(); readCam();
   tween(.45, e => coverSnow.scale.setScalar(1 - ease(e)), () => { coverSnow.visible = false; });
   tween(.9, e => liftBook(ease(e)), () => readCam());
   tween(1.8, e => setOpen(ease(e)), () => { state = 'reading'; readCam(); ui(); });
@@ -1937,7 +2004,7 @@ function openBook() {
 function closeBook() {
   if (state !== 'reading' || busy) return; state = 'closing'; fovT = 55; ui(); introCam();
   tween(1.6, e => { setOpen(1 - ease(e)); if (e > .45) liftBook(1 - ease((e - .45) / .55)); }, () => {
-    liftBook(0); spread = 0; leftPage.material.map = leftPage.material.emissiveMap = L[0]; rightPage.material.map = rightPage.material.emissiveMap = R[0];
+    liftBook(0); spread = 0; side = 0; leftPage.material.map = leftPage.material.emissiveMap = L[0]; rightPage.material.map = rightPage.material.emissiveMap = R[0];
     coverSnow.visible = true; coverSnow.scale.setScalar(1);
     state = 'intro'; ui();
     if (finished && !quest) startQuest();   // terminó el cuento: se enciende el caminito a la cabaña
@@ -1948,7 +2015,7 @@ const leafAt = e => { leaf.rotation.z = e * PI; leaf.position.y = lerp(CT + BH +
 function flip(dir) {
   if (state !== 'reading' || busy) return;
   const to = spread + dir; if (to < 0 || to >= N) return;
-  busy = true; leaf.visible = true;
+  busy = true; flipTo = to; leaf.visible = true;
   if (dir > 0) {
     setTex(leafF, R[spread]); setTex(leafB, L[to]); setTex(rightPage, R[to]); leafAt(0);
     tween(.9, e => leafAt(ease(e)), () => { setTex(leftPage, L[to]); leaf.visible = false; done(); });
@@ -1958,7 +2025,7 @@ function flip(dir) {
   }
   function done() { spread = to; busy = false; if (spread === N - 1) { finished = true; burst(); if (!musicOn && !muted) toggleMusic(); } ui(); }
 }
-$('prev').onclick = () => flip(-1); $('next').onclick = () => flip(1); $('close').onclick = closeBook;
+$('prev').onclick = () => go(-1); $('next').onclick = () => go(1); $('close').onclick = closeBook;
 addEventListener('keydown', e => {
   if (state === 'intro') {
     const st = { ArrowLeft: [.35, 0], ArrowRight: [-.35, 0], ArrowUp: [0, .15], ArrowDown: [0, -.15] }[e.key];
@@ -1970,7 +2037,7 @@ addEventListener('keydown', e => {
     if (e.key === 'Escape') { if (focus >= 0) { focus = -1; ui(); } else leaveCabin(); }
     return;
   }
-  if (e.key === 'ArrowRight') flip(1); else if (e.key === 'ArrowLeft') flip(-1);
+  if (e.key === 'ArrowRight') go(1); else if (e.key === 'ArrowLeft') go(-1);
   else if (e.key === 'Escape') closeBook();
   else if ((e.key === 'Enter' || e.key === ' ') && state === 'intro' && e.target === document.body) quest ? goToDoor() : openBook();
 });
@@ -2010,7 +2077,7 @@ cv.addEventListener('pointerup', e => {
   if (state === 'inside') { focus = focus >= 0 ? -1 : hitFrame(e); ui(); return; }
   const h = hit(e);
   if (state === 'intro') { if (h) openBook(); else if (hitDoor(e)) goToDoor(); }
-  else if (state === 'reading' && h) flip(book.worldToLocal(h.point.clone()).x > 0 ? 1 : -1);
+  else if (state === 'reading' && h) go(single() ? (e.clientX > innerWidth * .4 ? 1 : -1) : book.worldToLocal(h.point.clone()).x > 0 ? 1 : -1);
 });
 
 /* música de caja de música (Cumpleaños feliz) */
@@ -2097,11 +2164,22 @@ addEventListener('pointerdown', firstSound, true); addEventListener('keydown', f
 
 /* tamaño */
 function resize() {
-  camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
-  rt.setSize(Math.round(innerWidth * DPR * .6), Math.round(innerHeight * DPR * .6));
+  camera.aspect = innerWidth / innerHeight; camera.fov = vf(fovT); camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
+  rt.setSize(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K));
+  if (single() !== wasSingle) { wasSingle = single(); ui(); }
   if (state === 'intro' || state === 'closing') introCam(); else if (state === 'inside') insideCam(); else if (state === 'reading' || state === 'opening') readCam();
 }
 addEventListener('resize', resize);
+let wasSingle = single();
+// si el equipo no alcanza a ir fluido, baja un poco la resolución (nunca por debajo de la de la pantalla)
+function setPR(p) {
+  PR = p; renderer.setPixelRatio(p);
+  rt.setSize(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K));
+  for (const u of SIZED) u.value = u.base * p;
+}
+const PERF = { t: 0, n: 0 };
+const lakeBox = new T.Frustum(), pvM = new T.Matrix4();
+let frameNo = 0;
 
 /* estado tras recarga */
 function boot(d) {
@@ -2123,7 +2201,14 @@ window.claude?.hot?.ready ? window.claude.hot.ready(boot) : boot(window.claude?.
 const clock = new T.Clock(), tmp = new V3();
 function frame() {
   requestAnimationFrame(frame);
-  const dt = Math.min(clock.getDelta(), .05); now = clock.elapsedTime; U.time.value = now;
+  const raw = clock.getDelta(), dt = Math.min(raw, .05); now = clock.elapsedTime; U.time.value = now;
+  if (now > 5 && PR > PR_MIN + .01 && document.visibilityState === 'visible') {
+    if (raw > .25) { PERF.t = PERF.n = 0; }   // tirón puntual (carga, pestaña oculta): no cuenta
+    else if ((PERF.t += raw, ++PERF.n) && PERF.t > 2.5) {
+      if (PERF.n / PERF.t < 42) setPR(Math.max(PR_MIN, PR - .25));
+      PERF.t = PERF.n = 0;
+    }
+  }
   for (let i = tweens.length - 1; i >= 0; i--) { const tw = tweens[i], e = Math.min(1, (now - tw.s) / tw.d); tw.fn(e); if (e >= 1) { tweens.splice(i, 1); tw.done && tw.done(); } }
   if (state === 'intro' || state === 'closing') {
     if (state === 'intro' && !quest && !drag && now - lastInput > 9 && !reduce) yawT += dt * .03;
@@ -2133,7 +2218,8 @@ function frame() {
   const k = 1 - Math.exp(-dt * (state === 'walking' ? 60 : state === 'intro' ? Math.min(14, 1 + now * now * .12) : 2.4));
   camPos.lerp(goalPos, k); camLook.lerp(goalLook, k);
   camera.position.copy(camPos); camera.lookAt(camLook);
-  if (Math.abs(camera.fov - fovT) > .01) { camera.fov += (fovT - camera.fov) * (1 - Math.exp(-dt * 6)); camera.updateProjectionMatrix(); }
+  const fv = vf(fovT);
+  if (Math.abs(camera.fov - fv) > .01) { camera.fov += (fv - camera.fov) * (1 - Math.exp(-dt * 6)); camera.updateProjectionMatrix(); }
   {
     // sale de detrás de una montaña, cruza el cielo y se esconde detrás de otra
     const p = ((now - 6) % 40) / 20; sleigh.visible = now > 6 && p <= 1 && !(INSIDE.room && INSIDE.room.visible);
@@ -2189,16 +2275,20 @@ function frame() {
     p.position.copy(chimTop).add(tmp.set(Math.sin(l * 5 + p.userData.o * 9) * .4 + l * 2.4, l * 8, -l * .8));
     p.scale.setScalar(.6 + l * 3.6); p.material.opacity = (1 - l) * .62 * smooth(0, .06, l);
   }
-  if (state !== 'reading' && !indoors) {
+  // sombras: solo cambian cuando algo se mueve (libro, puerta); el brazo del muñeco se refresca a menor ritmo
+  renderer.shadowMap.needsUpdate = tweens.length > 0 || frameNo++ % 3 === 0;
+  // el reflejo del lago solo se dibuja si el lago está en pantalla
+  camera.updateMatrixWorld(); lakeBox.setFromProjectionMatrix(pvM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  if (state !== 'reading' && !indoors && lakeBox.intersectsObject(lake)) {
     mirrorCam.position.copy(camera.position); mirrorCam.position.y = 2 * LAKE.y - camera.position.y;
     mirrorCam.up.set(0, 1, 0); mirrorCam.lookAt(camLook.x, 2 * LAKE.y - camLook.y, camLook.z);
     mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
     mirrorCam.updateMatrixWorld(); mirrorCam.matrixWorldInverse.copy(mirrorCam.matrixWorld).invert();
     texMat.set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1).multiply(mirrorCam.projectionMatrix).multiply(mirrorCam.matrixWorldInverse);
-    lake.visible = false; renderer.shadowMap.autoUpdate = false;
+    lake.visible = false;
     renderer.setRenderTarget(rt); renderer.clippingPlanes = clipAbove; renderer.render(scene, mirrorCam);
     renderer.clippingPlanes = []; renderer.setRenderTarget(null);
-    lake.visible = true; renderer.shadowMap.autoUpdate = true;
+    lake.visible = true;
   }
   renderer.render(scene, camera);
   galUpdate();
