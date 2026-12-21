@@ -10,6 +10,8 @@ Recorrido:
   un caminito de luces hasta la cabaña y su puerta empieza a brillar. Al tocar la puerta,
   se entra: árbol con regalos, pastel, chimenea y una pared llena de cuadros con sus fotos.
   Tocar una foto la acerca; "Volver al valle" regresa afuera.
+  El regalo que brilla junto al árbol ("Para Mely") se toca y adentro lleva una carta.
+  El texto de la carta está al inicio del código, en CARTA ("Personaliza aquí").
   Atajos para probar: index.html#camino (ya con el caminito) e index.html#cabana (ya adentro).
 
 Fotos:

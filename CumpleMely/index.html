@@ -49,7 +49,21 @@ nav{bottom:calc(clamp(14px,4vh,36px) + env(safe-area-inset-bottom))}
 nav.one{display:grid;grid-template-columns:auto 1fr auto;gap:10px 8px;max-width:460px;margin:0 auto}
 nav.one #pg{min-width:0}
 nav.one #close{grid-column:1/-1;justify-self:center}
+/* la carta del regalo */
+#letter{position:fixed;inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:calc(68px + env(safe-area-inset-top)) 12px calc(16px + env(safe-area-inset-bottom));background:rgba(14,6,8,.72);transition:opacity .6s,visibility .6s}
+#letter.hide{visibility:hidden}
+#lclose{position:absolute;top:max(12px,env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left))}
+#paper{display:flex;width:min(660px,100%);max-height:100%;padding:12px;border-radius:6px;background:radial-gradient(ellipse at 50% 45%,#f8edd2 55%,#e6d1a3 100%);box-shadow:0 18px 60px rgba(0,0,0,.6),0 0 60px rgba(255,190,100,.22);transition:transform .8s cubic-bezier(.2,.8,.3,1)}
+#letter.hide #paper{transform:translateY(50px) scale(.9) rotate(-2deg)}
+#ltext{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:28px clamp(18px,6vw,52px) 40px;border:2px solid #8e1324;outline:1px solid #b88a35;outline-offset:3px;color:#120904;font-size:20px;font-weight:600;line-height:1.5;scrollbar-width:thin;scrollbar-color:#b88a35 transparent}
+#ltext:focus-visible{outline:2px solid #b88a35}
+#ltext h2{margin:0 0 14px;font:700 38px/1.1 "Mountains of Christmas",Georgia,serif;color:#8e1324;text-align:center}
+#ltext p{margin:0 0 1em;text-wrap:pretty}
+#ltext .bye{margin:1.4em 0 0;text-align:right;font-style:italic}
+#ltext .sign{margin:0;text-align:right;font:700 36px/1.2 "Mountains of Christmas",Georgia,serif;color:#8e1324}
+@media (prefers-reduced-motion:reduce){#paper{transition:none}#letter.hide #paper{transform:none}}
 @media (max-width:560px){
+  #ltext{font-size:19px;padding:22px 16px 32px}
   header{padding-top:max(clamp(18px,5vh,48px),env(safe-area-inset-top))}
   header p{font-size:17px;max-width:21em}
   #hint{font-size:16px;padding:9px 18px}
@@ -81,6 +95,10 @@ nav.one #close{grid-column:1/-1;justify-self:center}
   <button id="close">Cerrar libro</button>
 </nav>
 <div id="inside" class="hide"><button id="back">‹ Volver al valle</button></div>
+<div id="letter" class="hide" role="dialog" aria-modal="true" aria-label="Carta">
+  <div id="paper"><div id="ltext" tabindex="0"></div></div>
+  <button id="lclose">‹ Cerrar la carta</button>
+</div>
 <div id="sound"><button id="music" aria-pressed="false" aria-label="Activar música"></button></div>
 <div id="fade"></div>
 <div id="load">Preparando la nieve…</div>
@@ -101,6 +119,22 @@ const FOTOS = [
 ];
 // carpetas donde se buscan (la última es la que crea Windows al "Extraer todo" el zip en Descargas)
 const FOTO_DIRS = ['fotos/', '', 'WhatsApp Unknown 2026-12-17 at 3.29.59 PM/', '../WhatsApp Unknown 2026-12-17 at 3.29.59 PM/'];
+// la carta que sale del regalo "Para Mely" en la cabaña: cada línea es un párrafo; *así* se escribe en cursiva
+const CARTA = {
+  saludo: 'Hola, Mely:',
+  parrafos: [
+    'La verdad, me sorprende que ya estemos en Navidad. Este año la siento distinta, y no porque haya cambiado algo en mi familia, sino porque ahora tengo a alguien con quien digo: “wow, en serio quiero otra Navidad con esa persona”.',
+    'Quizá esta no la pasemos juntos, porque cada quien la pasa con su familia. Pero también es tu cumpleaños, y eso la hace el doble de especial. Por eso quería felicitarte y agradecerte.',
+    'Felicitarte por ser una persona maravillosa: carismática, atenta, linda, perfeccionista (para mí sí es bueno, eh, jsjsj) y productiva. Wow, ¿quién diría que a tus 19 ya hasta das órdenes?',
+    'No te rindas, sigue esforzándote. Sé que hay veces en que todo lo que te rodea y el trabajo te dejan devastada, pero no caigas: te espera un gran futuro, lo sé. Empieza la universidad con todo, que aquí me tendrás apoyándote. Y si un día te sientes devastada, cansada o lo que sea, con gusto paso a tu casa.',
+    'Y agradecerte por dejarme acercarme a ti. Gracias por permitirme estar con tu familia, en tu casa, en tu vida, en tu día a día y en ese mundo tuyo tan espectacular. Es tan creativo, enérgico y alegre que muchas veces no sé ni cómo reaccionar, la verdad, JAJA. Aunque a veces me sientas como un moai, créeme que soy súper feliz a tu lado y súper feliz de pertenecer a tu mundo.',
+    'Quizá no dije mucho, o suene repetitivo, pero trato de expresarme más para que sepas el gran cariño que te tengo.',
+    'Espero que en este día tan especial la pases súper bien. Yo voy a sentirme a tu lado mirando el cielo, pensando en ti como en *La noche estrellada* de Van Gogh: un cielo oscuro que nunca está apagado, porque cada estrella enciende su pedacito de noche. Así me iluminas tú cada vez que estoy contigo. Y que no falte la luna, con ese brillo único, el mismo que tienen tus ojos.',
+    'Te quiero mucho, mucho. Pásala súper, súper bien. Este es un pequeño recuerdo del cariño que te tengo… y aún falta el regalo, jeje.',
+  ],
+  despedida: 'Con cariño,',
+  firma: 'Ale',
+};
 /* ================================= */
 
 const $ = id => document.getElementById(id);
@@ -1570,6 +1604,7 @@ function buildInterior() {
       const [m1, m2] = pal[k % pal.length], w = s, d = s * (.75 + hash(k, 3) * .45), hh = s * (.55 + hash(k, 5) * .5);
       box(w, hh, d, m1, 0, hh / 2, 0, gg); box(w + .01, hh + .01, s * .16, m2, 0, hh / 2, 0, gg); box(s * .16, hh + .01, d + .01, m2, 0, hh / 2, 0, gg);
       for (const r of [.7, -.7]) { const bw = new T.Mesh(bowG, m2); bw.scale.setScalar(s * .15); bw.position.set(0, hh + s * .1, 0); bw.rotation.set(0, r, PI / 2.6 * Math.sign(r)); gg.add(bw); }
+      gift.last = gg;
       return hh;
     };
     let k = 0;
@@ -1578,7 +1613,7 @@ function buildInterior() {
       const x = TX + Math.cos(a) * r, z = TZ + Math.sin(a) * r, hh = gift(x, z, 0, s, k, hash(i, 6) * 3);
       if (i % 4 === 0) { k++; gift(x + .02, z - .02, hh, s * .62, k, hash(i, 7) * 3); }
     }
-    const big = gift(TX + 1.25 * TS, TZ + 1.3 * TS, 0, .6, 0, .5);
+    const big = gift(TX + 1.25 * TS, TZ + 1.3 * TS, 0, .6, 0, .5), bigG = gift.last;
     const tag = new T.Mesh(new T.PlaneGeometry(.26, .16), new T.MeshStandardMaterial({ roughness: .8, side: T.DoubleSide, map: ctex(256, 160, (g, w, H) => {
       g.fillStyle = '#f7efdc'; g.beginPath(); g.moveTo(30, 0); g.lineTo(w, 0); g.lineTo(w, H); g.lineTo(30, H); g.lineTo(0, H / 2); g.closePath(); g.fill();
       g.fillStyle = '#b3202c'; g.beginPath(); g.arc(26, H / 2, 8, 0, 7); g.fill();
@@ -1586,6 +1621,28 @@ function buildInterior() {
     }, false) }));
     const ga = .5, tx = TX + 1.25 * TS + Math.sin(ga) * .4, tz = TZ + 1.3 * TS + Math.cos(ga) * .4;
     tag.position.set(tx, fy + big * .55, tz); tag.rotation.set(0, ga, .12); room.add(tag);
+    // este regalo se puede tocar: brilla, da saltitos y adentro lleva la carta
+    const gg = bigG, px = gg.position.x, pz = gg.position.z, own = new Map();
+    gg.traverse(o => { if (o.isMesh) { if (!own.has(o.material)) { const m = o.material.clone(); m.emissive.set(0xff9a3a); own.set(o.material, m); } o.material = own.get(o.material); } });
+    gg.attach(tag);
+    const hitB = new T.Mesh(new T.BoxGeometry(.95, big + .4, .95), new T.MeshBasicMaterial()); hitB.position.y = big / 2 + .1; hitB.visible = false; gg.add(hitB);
+    const halo = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(glowC), blending: T.AdditiveBlending, depthWrite: false, transparent: true })); halo.position.set(px, fy + big * .6, pz); room.add(halo);
+    const env = new T.Mesh(new T.PlaneGeometry(.36, .24), new T.MeshBasicMaterial({ toneMapped: false, side: T.DoubleSide, map: ctex(384, 256, (g, w, H) => {
+      g.fillStyle = '#f6ead0'; g.fillRect(0, 0, w, H); g.strokeStyle = '#b88a35'; g.lineWidth = 6; g.strokeRect(5, 5, w - 10, H - 10);
+      g.lineWidth = 3; g.beginPath(); g.moveTo(8, H - 8); g.lineTo(w / 2, H * .5); g.lineTo(w - 8, H - 8); g.stroke();
+      g.fillStyle = '#ecdab2'; g.beginPath(); g.moveTo(8, 8); g.lineTo(w / 2, H * .6); g.lineTo(w - 8, 8); g.closePath(); g.fill(); g.stroke();
+      const x = w / 2, y = H * .57, s = 74; g.fillStyle = '#a3192b'; g.beginPath(); g.arc(x, y, 36, 0, 7); g.fill();
+      g.fillStyle = '#ffe3a3'; g.beginPath(); g.moveTo(x, y + s * .26); g.bezierCurveTo(x - s * .5, y - s * .05, x - s * .2, y - s * .42, x, y - s * .14); g.bezierCurveTo(x + s * .2, y - s * .42, x + s * .5, y - s * .05, x, y + s * .26); g.fill();
+    }, false) }));
+    env.position.set(px, fy + big * .5, pz); env.visible = false; room.add(env);
+    const G = INSIDE.gift = { group: gg, hit: hitB, env, c: new V3(px, fy + big * .6, pz), y0: fy + big * .5, y1: fy + big + .34, boost: 0, shake: 0 };
+    INSIDE.tick.push(t => {
+      const pu = .5 + .5 * Math.sin(t * 2.6), hop = reduce || letter ? 0 : Math.max(0, 1 - (t % 3.6) / .7);
+      for (const m of own.values()) m.emissiveIntensity = .05 + .16 * pu + .25 * G.boost;
+      halo.material.opacity = .5 + .35 * pu + .15 * G.boost; halo.scale.setScalar(1.7 + .15 * pu + 1.1 * G.boost);
+      gg.position.y = fy + Math.abs(Math.sin(hop * PI * 2)) * .06 * hop;
+      gg.rotation.z = Math.sin(hop * PI * 4) * .04 * hop + Math.sin(t * 34) * .045 * G.shake;
+    });
   }
 
   /* sillón junto al fuego con manta, mesita y chocolate caliente */
@@ -1801,6 +1858,7 @@ function galUpdate() {
 /* ================= interacción ================= */
 let state = 'intro', spread = 0, busy = false, now = 0, flipTo = 0;
 // quest: el cuento ya se leyó entero y se cerró → se enciende el caminito hasta la puerta de la cabaña
+let letter = 0;   // carta del regalo: 0 cerrada, 1 saliendo o guardándose, 2 abierta
 let quest = false, finished = false, focus = -1, inYaw = 0, inPitch = 0, inYawT = 0, inPitchT = 0;
 const tweens = [];
 const tween = (d, fn, done) => tweens.push({ s: now, d, fn, done });
@@ -1844,6 +1902,9 @@ function readCam() {
 /* dentro de la cabaña: se mira desde la entrada; tocar un cuadro acerca la vista */
 const tmpV = new V3();
 function insideCam() {
+  if (letter) {   // se acerca al regalo
+    const c = INSIDE.gift.c; goalPos.copy(INSIDE.cam).sub(c).normalize().multiplyScalar(2.1).add(c); goalLook.copy(c); goalLook.y += .22; return;
+  }
   const f = INSIDE.frames[focus];
   if (f) {
     const c = f.group.localToWorld(tmpV.set(0, 0, .04)).clone(), n = new V3(0, 0, 1).transformDirection(f.group.matrixWorld);
@@ -1949,8 +2010,38 @@ function enterCabin(instant) {
   ui();
   if (instant) fade.style.opacity = 0; else tween(1.4, e => { fade.style.opacity = 1 - ease(e); });
 }
+/* la carta: el regalo tiembla, sale un sobre y se abre el papel para leerla */
+{
+  const box = $('ltext'), put = (tag, txt, cls) => {
+    const el = document.createElement(tag); if (cls) el.className = cls;
+    txt.split('*').forEach((s, i) => { if (i % 2) { const em = document.createElement('em'); em.textContent = s; el.append(em); } else el.append(s); });
+    box.append(el);
+  };
+  put('h2', CARTA.saludo); CARTA.parrafos.forEach(p => put('p', p)); put('p', CARTA.despedida, 'bye'); put('p', CARTA.firma, 'sign');
+}
+const envAt = e => {
+  const G = INSIDE.gift, dx = INSIDE.cam.x - G.c.x, dz = INSIDE.cam.z - G.c.z, l = Math.hypot(dx, dz), f = smooth(.55, 1, e) * .35;
+  G.env.position.set(G.c.x + dx / l * f, lerp(G.y0, G.y1, e), G.c.z + dz / l * f); G.env.rotation.y = Math.atan2(dx, dz); G.env.scale.setScalar(1 + .35 * e);
+};
+function openGift() {
+  const G = INSIDE.gift; if (state !== 'inside' || letter || !G) return;
+  letter = 1; focus = -1; drag = null; ui();
+  tween(1.1, e => { G.shake = Math.sin(e * PI); G.boost = e * .5; }, () => {
+    G.shake = 0; G.env.visible = true;
+    tween(1.3, e => { envAt(ease(e)); G.boost = .5 + .5 * e; }, () => {
+      letter = 2; $('ltext').scrollTop = 0; $('letter').classList.remove('hide'); $('inside').inert = true; ui(); $('ltext').focus({ preventScroll: true });
+    });
+  });
+}
+function closeLetter() {
+  if (letter !== 2) return;
+  const G = INSIDE.gift; letter = 1; $('letter').classList.add('hide'); document.activeElement && document.activeElement.blur();
+  tween(1.1, e => { envAt(1 - ease(e)); G.boost = 1 - e; }, () => { G.env.visible = false; letter = 0; $('inside').inert = false; ui(); });
+}
+$('lclose').onclick = closeLetter;
+$('letter').onclick = e => { if (e.target === $('letter')) closeLetter(); };
 function leaveCabin() {
-  if (state !== 'inside') return;
+  if (state !== 'inside' || letter) return;
   state = 'leaving'; focus = -1; ui();
   tween(.8, e => { fade.style.opacity = ease(e); }, () => {
     setOutside(true); DOOR.pivot.rotation.y = 0;
@@ -1962,10 +2053,10 @@ $('back').onclick = leaveCabin;
 
 const head = $('head'), hint = $('hint'), nav = $('nav'), HINT0 = hint.textContent;
 function ui() {
-  head.classList.toggle('gone', state !== 'intro' || explored); hint.classList.toggle('hide', state !== 'intro' && state !== 'inside');
-  hint.textContent = state === 'inside' ? (focus >= 0 ? 'Toca otra vez para volver a mirar la cabaña' : 'Arrastra para mirar la cabaña · toca una foto para verla de cerca')
+  head.classList.toggle('gone', state !== 'intro' || explored); hint.classList.toggle('hide', (state !== 'intro' && state !== 'inside') || letter > 0);
+  hint.textContent = state === 'inside' ? (focus >= 0 ? 'Toca otra vez para volver a mirar la cabaña' : single() ? '‹ Junto al árbol hay un regalo que brilla · toca las fotos para verlas de cerca' : 'Toca el regalo que brilla junto al árbol · toca las fotos para verlas de cerca')
     : quest ? 'Sigue el caminito de luces y toca la puerta de la cabaña' : HINT0;
-  $('inside').classList.toggle('hide', state !== 'inside');
+  $('inside').classList.toggle('hide', state !== 'inside' || letter > 0);
   const one = single(), sp = busy ? flipTo : spread;   // mientras la hoja gira ya se muestra la página a la que va
   $('close').classList.toggle('glowbtn', sp === N - 1 && (!one || side === 1));
   nav.classList.toggle('hide', state !== 'reading');
@@ -2032,6 +2123,8 @@ addEventListener('keydown', e => {
     if (st) { yawT += st[0]; pitchT = clamp(pitchT + st[1], -1.3, .75); lastInput = now; e.preventDefault(); }
   }
   if (state === 'inside') {
+    if (letter) { if (e.key === 'Escape') closeLetter(); return; }
+    if (e.key === 'Enter' && e.target === document.body && focus < 0) { openGift(); return; }
     const st = { ArrowLeft: [-.3, 0], ArrowRight: [.3, 0], ArrowUp: [0, .12], ArrowDown: [0, -.12] }[e.key];
     if (st && focus < 0) { inYawT = clamp(inYawT + st[0], -1.4, 1.4); inPitchT = clamp(inPitchT + st[1], -.55, .5); e.preventDefault(); }
     if (e.key === 'Escape') { if (focus >= 0) { focus = -1; ui(); } else leaveCabin(); }
@@ -2046,6 +2139,7 @@ ray.layers.enableAll();
 const aim = e => { ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); };
 function hit(e) { aim(e); return ray.intersectObject(book, true)[0]; }
 const hitDoor = e => quest && state === 'intro' && (aim(e), ray.intersectObject(DOOR.hit, false).length > 0);
+const hitGift = e => focus < 0 && INSIDE.gift && (aim(e), ray.intersectObject(INSIDE.gift.hit, false).length > 0);
 function hitFrame(e) {
   aim(e); let best = -1, bd = 1e9;
   INSIDE.frames.forEach((f, i) => { const h = ray.intersectObject(f.group, true)[0]; if (h && h.distance < bd) { bd = h.distance; best = i; } });
@@ -2062,19 +2156,19 @@ cv.addEventListener('pointermove', e => {
     if (!explored && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 60) { explored = true; ui(); }
     cv.style.cursor = 'grabbing'; return;
   }
-  if (e.pointerType === 'mouse') cv.style.cursor = state === 'inside' ? (focus >= 0 || hitFrame(e) >= 0 ? 'pointer' : 'grab')
+  if (e.pointerType === 'mouse') cv.style.cursor = state === 'inside' ? (letter ? 'default' : focus >= 0 || hitGift(e) || hitFrame(e) >= 0 ? 'pointer' : 'grab')
     : (state === 'intro' || state === 'reading') && (hit(e) || hitDoor(e)) ? 'pointer' : state === 'intro' ? 'grab' : 'default';
 });
 cv.addEventListener('pointerdown', e => {
   down = [e.clientX, e.clientY]; lastInput = now;
-  if (state === 'intro' || (state === 'inside' && focus < 0)) { drag = { x: e.clientX, y: e.clientY }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} }
+  if (state === 'intro' || (state === 'inside' && focus < 0 && !letter)) { drag = { x: e.clientX, y: e.clientY }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} }
 });
 cv.addEventListener('pointercancel', () => { drag = null; down = null; });
 cv.addEventListener('wheel', e => { if (state !== 'intro' && state !== 'inside') return; e.preventDefault(); fovT = clamp(fovT + e.deltaY * .03, 28, state === 'inside' ? 62 : 72); lastInput = now; }, { passive: false });
 cv.addEventListener('pointerup', e => {
   drag = null;
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 10) { down = null; return; } down = null;
-  if (state === 'inside') { focus = focus >= 0 ? -1 : hitFrame(e); ui(); return; }
+  if (state === 'inside') { if (letter) return; if (hitGift(e)) { openGift(); return; } focus = focus >= 0 ? -1 : hitFrame(e); ui(); return; }
   const h = hit(e);
   if (state === 'intro') { if (h) openBook(); else if (hitDoor(e)) goToDoor(); }
   else if (state === 'reading' && h) go(single() ? (e.clientX > innerWidth * .4 ? 1 : -1) : book.worldToLocal(h.point.clone()).x > 0 ? 1 : -1);
