@@ -218,7 +218,11 @@ await Promise.race([
 ]);
 
 /* ---------- renderer / escena ---------- */
-const renderer = new T.WebGLRenderer({ canvas: $('c'), antialias: true });
+// una luz que no llega a un punto no se calcula ahí (antes se calculaba igual y sumaba cero): se ve idéntico y pesa mucho menos
+T.ShaderChunk.lights_physical_pars_fragment = T.ShaderChunk.lights_physical_pars_fragment.replace(/vec3 irradiance\s*=\s*dotNL\s*\*\s*directLight\.color;/, m => m + '\n\tif (max(irradiance.r, max(irradiance.g, irradiance.b)) <= 0.) return;')
+  // en lo muy mate (nieve, madera, pinos) el brillo del reflejo es imperceptible: tampoco se calcula
+  .replace(/reflectedLight\.directSpecular \+= \( 1\.0 - clearcoatDHR \) \* irradiance \* BRDF_Specular_GGX\(/, m => 'if (material.specularRoughness < .8) ' + m);
+const renderer = new T.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(PR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputEncoding = T.sRGBEncoding;
@@ -277,7 +281,7 @@ const MOON_DIR = (() => {
 const moonParts = {};
 {
   // superficie pintada píxel a píxel: mares oscuros, tierras altas, textura fina, cráteres con borde y rayos, oscurecimiento del borde
-  const S = 768, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), R = S * .47, img = g.createImageData(S, S), px = img.data;
+  const S = MOBILE ? 512 : 768, c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'), R = S * .47, img = g.createImageData(S, S), px = img.data;
   const CR = [];
   for (let i = 0; i < 260; i++) { const a = Math.random() * 2 * PI, q = Math.sqrt(Math.random()) * .95; CR.push([Math.cos(a) * q, Math.sin(a) * q, .012 + Math.pow(Math.random(), 4) * .09]); }
   CR.push([-.18, .55, .055, 1], [.42, -.3, .04, 1]);   // dos cráteres jóvenes con rayos brillantes
@@ -371,7 +375,7 @@ scene.add(aurora(260, 35, 90, 1.3, 2.4, 0x4dff8a, 0x9a6bff, 9.1, 25, -15));
 
 /* terreno: nieve + montañas (suave, más detalle cerca del lago) */
 {
-  const S = 440, geo = new T.PlaneGeometry(2, 2, S, S);
+  const S = MOBILE ? 300 : 380, geo = new T.PlaneGeometry(2, 2, S, S);
   geo.rotateX(-PI / 2);
   const p = geo.attributes.position, remap = u => Math.sign(u) * 360 * (.17 * Math.abs(u) + .83 * Math.pow(Math.abs(u), 5));
   for (let i = 0; i < p.count; i++) {
@@ -393,8 +397,19 @@ scene.add(aurora(260, 35, 90, 1.3, 2.4, 0x4dff8a, 0x9a6bff, 9.1, 25, -15));
     col.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new T.BufferAttribute(col, 3));
-  const g = new T.Mesh(geo, new T.MeshStandardMaterial({ vertexColors: true, roughness: .9 }));
-  g.receiveShadow = true; scene.add(g);
+  // se parte en baldosas: solo se dibujan las que la cámara alcanza a ver
+  const C = 10, Q = S / C, gm = new T.MeshStandardMaterial({ vertexColors: true, roughness: .9 }), idx = [];
+  for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) { const a = j * (Q + 1) + i, b = a + Q + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const index = new T.Uint16BufferAttribute(idx, 1);
+  for (let cj = 0; cj < C; cj++) for (let ci = 0; ci < C; ci++) {
+    const tile = new T.BufferGeometry(); tile.setIndex(index);
+    for (const k of ['position', 'normal', 'color']) {
+      const src = geo.attributes[k].array, arr = new Float32Array((Q + 1) * (Q + 1) * 3);
+      for (let j = 0; j <= Q; j++) { const o = ((cj * Q + j) * (S + 1) + ci * Q) * 3; arr.set(src.subarray(o, o + (Q + 1) * 3), j * (Q + 1) * 3); }
+      tile.setAttribute(k, new T.BufferAttribute(arr, 3));
+    }
+    const g = new T.Mesh(tile, gm); g.receiveShadow = true; scene.add(g);
+  }
 }
 
 /* lago espejo */
@@ -435,11 +450,12 @@ lake.scale.set(LAKE.rx * 1.06, 1, LAKE.rz * 1.06); lake.position.set(LAKE.x, LAK
     g.setAttribute('color', new T.BufferAttribute(col, 3));
     return g;
   });
-  const mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: .7 });
+  const mat = new T.MeshStandardMaterial({ vertexColors: true, roughness: .7 }), zones = new Map();
   const put = (x, z, s, y) => {
     const m = new T.Mesh(geos[Math.floor(hash(x, z) * 5)], mat);
     m.position.set(x, y ?? Math.max(groundH(x, z), LAKE.y) - s * .22, z); m.scale.setScalar(s); m.rotation.y = hash(z, x) * 6.28;
-    m.castShadow = m.receiveShadow = true; scene.add(m);
+    const k = Math.floor(x / 14) + ',' + Math.floor(z / 14); if (!zones.has(k)) { const g = new T.Group(); zones.set(k, g); scene.add(g); }
+    m.castShadow = m.receiveShadow = true; zones.get(k).add(m);
   };
   for (let i = 0; i < 60; i++) {
     const a = i / 60 * 2 * PI + hash(i, 3) * .1, e = .97 + hash(i, 5) * .14;
@@ -450,6 +466,75 @@ lake.scale.set(LAKE.rx * 1.06, 1, LAKE.rz * 1.06); lake.position.set(LAKE.x, LAK
     put(LAKE.x + Math.cos(a) * LAKE.rx * e, LAKE.z + Math.sin(a) * LAKE.rz * e, .5 + hash(i, 13) * 1.1, LAKE.y - .25);
   }
   [[-2.6, 5.4, .55], [3.4, 4.6, .8], [-5.2, 3.2, 1.2], [5.2, .6, .9], [-8.5, -3.5, 1.5], [2.2, -3.5, .6], [-1.2, -6, .9]].forEach(([x, z, s]) => put(x, z, s));
+  zones.forEach(g => bake(g));
+}
+
+/* ---------- modelos suaves y livianos ---------- */
+/* une geometrías conservando normales e índices */
+function join(list, keys = ['position', 'normal', 'color']) {
+  const out = new T.BufferGeometry(), idx = []; let n = 0;
+  for (const g of list) { const c = g.attributes.position.count, ix = g.index && g.index.array; for (let i = 0, m = ix ? ix.length : c; i < m; i++) idx.push((ix ? ix[i] : i) + n); n += c; }
+  for (const k of keys) {
+    const sz = k === 'uv' ? 2 : 3, arr = new Float32Array(n * sz); let o = 0;
+    for (const g of list) { if (g.attributes[k]) arr.set(g.attributes[k].array, o); o += g.attributes.position.count * sz; }
+    out.setAttribute(k, new T.BufferAttribute(arr, sz));
+  }
+  out.setIndex(idx); return out;
+}
+/* pinta los vértices sin romper el suavizado */
+function tint(g, fn) {
+  const p = g.attributes.position, col = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) col.set(fn(p.getX(i), p.getY(i), p.getZ(i), i), i * 3);
+  g.setAttribute('color', new T.BufferAttribute(col, 3)); return g;
+}
+/* caja con cantos redondeados (r = radio, k = detalle del canto) */
+function rbox(w, h, d, r, k = 1) {
+  const n = 2 * k + 1, g = new T.BoxGeometry(1, 1, 1, n, n, n), p = g.attributes.position, nn = g.attributes.normal, H = [w / 2, h / 2, d / 2], q = [0, 0, 0], e = [0, 0, 0];
+  r = Math.min(r, H[0] * .98, H[1] * .98, H[2] * .98);
+  for (let i = 0; i < p.count; i++) {
+    const u = [p.getX(i), p.getY(i), p.getZ(i)]; let l = 0;
+    for (let a = 0; a < 3; a++) { const j = Math.round((u[a] + .5) * n), t = j <= k ? j / k - 1 : (j - k - 1) / k; e[a] = t; q[a] = (j <= k ? -1 : 1) * (H[a] - r); l += t * t; }
+    l = Math.sqrt(l); nn.setXYZ(i, e[0] / l, e[1] / l, e[2] / l); p.setXYZ(i, q[0] + e[0] / l * r, q[1] + e[1] / l * r, q[2] + e[2] / l * r);
+  }
+  return g;
+}
+/* superficie suave hecha de anillos, sin costuras: cada anillo es una función ángulo → [x, y, z], de arriba hacia afuera */
+function loft(seg, rings) {
+  const P = [], I = [], g = new T.BufferGeometry();
+  for (const f of rings) for (let k = 0; k < seg; k++) P.push(...f(k / seg * 2 * PI));
+  for (let r = 0; r < rings.length - 1; r++) for (let k = 0; k < seg; k++) { const a = r * seg + k, b = r * seg + (k + 1) % seg; I.push(a, b, a + seg, b, b + seg, a + seg); }
+  g.setAttribute('position', new T.BufferAttribute(new Float32Array(P), 3)); g.setIndex(I); g.computeVertexNormals(); return g;
+}
+/* funde en una sola pieza todo lo que está quieto y comparte material: cientos de dibujos pasan a ser unos pocos */
+function bake(root, ...skip) {
+  root.updateMatrixWorld(true);
+  const inv = new T.Matrix4().copy(root.matrixWorld).invert(), by = new Map(), hex = c => c ? c.getHex() : '';
+  const sig = m => [m.type, hex(m.color), hex(m.emissive), m.emissiveIntensity, m.roughness, m.metalness, m.map ? m.map.uuid : '', m.emissiveMap ? m.emissiveMap.uuid : '', m.transparent, m.opacity, m.alphaTest, m.side, m.flatShading, m.vertexColors, m.depthWrite, m.toneMapped].join();
+  (function walk(o) {
+    if (skip.includes(o) || (o !== root && !o.visible)) return;
+    if (o.isMesh && !o.isInstancedMesh && !o.children.length && o.material.visible && !o.material.isShaderMaterial) {
+      const k = sig(o.material) + o.castShadow + o.receiveShadow + o.layers.mask; by.has(k) ? by.get(k).push(o) : by.set(k, [o]);
+    }
+    o.children.forEach(walk);
+  })(root);
+  for (const list of by.values()) {
+    if (list.length < 2) continue;
+    const f = list[0], mt = f.material, keys = ['position', 'normal']; if (mt.map) keys.push('uv'); if (mt.vertexColors) keys.push('color');
+    const m = new T.Mesh(join(list.map(o => o.geometry.clone().applyMatrix4(new T.Matrix4().multiplyMatrices(inv, o.matrixWorld))), keys), mt);
+    m.castShadow = f.castShadow; m.receiveShadow = f.receiveShadow; m.layers.mask = f.layers.mask;
+    for (const o of list) o.parent.remove(o); root.add(m);
+  }
+}
+/* reparte copias de un modelo por zonas: las zonas fuera de la vista no se dibujan */
+function scatter(geo, mat, mats, cell, set) {
+  const by = new Map(), p = new V3(); geo.computeBoundingSphere();
+  const r0 = geo.boundingSphere.radius + geo.boundingSphere.center.length();
+  for (const m of mats) { p.setFromMatrixPosition(m); const k = Math.floor(p.x / cell) + ',' + Math.floor(p.z / cell); by.has(k) ? by.get(k).push(m) : by.set(k, [m]); }
+  for (const list of by.values()) {
+    const g = new T.BufferGeometry(); for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]); if (geo.index) g.setIndex(geo.index);
+    const im = new T.InstancedMesh(g, mat, list.length), b = new T.Box3(); let s = 0;
+    list.forEach((m, i) => { im.setMatrixAt(i, m); b.expandByPoint(p.setFromMatrixPosition(m)); s = Math.max(s, m.getMaxScaleOnAxis()); });
+    g.boundingSphere = b.getBoundingSphere(new T.Sphere()); g.boundingSphere.radius += r0 * s; im.frustumCulled = true; set(im); scene.add(im);
+  }
 }
 
 /* luces */
@@ -481,60 +566,69 @@ function mergeGeos(list) {
   r.computeVertexNormals(); return r;
 }
 const paint = (g, fn) => { g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, col = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) col.set(fn(p.getX(i), p.getY(i), p.getZ(i), i), i * 3); g.setAttribute('color', new T.BufferAttribute(col, 3)); return g; };
-/* pino estilizado: pisos de ramas con borde dentado como hojas, nieve sobre cada piso */
-function pineSet(detail) {
-  const parts = [], tiers = [], Ht = 3.9, TN = detail ? 9 : 6, seg = detail ? 18 : 12, HS = 4;
+/* pino estilizado: pisos de ramas redondeadas que caen suaves, con nieve sobre cada piso (seg = lados, TN = pisos, HS = anillos por piso) */
+function pineSet(seg, TN, HS) {
+  const parts = [], tiers = [], Ht = 3.9, B = 9;
   // colores de vértice van en espacio lineal: se convierten para que el verde salga profundo y no deslavado
   const C = h => new T.Color(h).convertSRGBToLinear(), dark = C(0x0b2a1c), mid = C(0x16472f), light = C(0x2f7a4c), snowC = C(0xeef3ff), c = new T.Color();
   for (let i = 0; i < TN; i++) {
     const t = i / (TN - 1), r = 1.5 * Math.pow(1 - t, .9) + .24, hh = r * .9 + .3, yb = .6 + t * (Ht - 1.35);
     const g = new T.ConeGeometry(r, hh, seg, HS, true), p = g.attributes.position;
+    // cada piso tiene B ramas: la punta sale y cae en curva; de cerca se suma un flequillo fino de ramitas
+    const lobeOf = kk => Math.pow(Math.max(0, .5 + .5 * Math.cos(kk / seg * 2 * PI * B)), .62), fine = seg > 80;
     for (let j = 0; j < p.count; j++) {
-      const row = Math.floor(j / (seg + 1)), k = j % (seg + 1), kk = k % seg, v = row / HS;
-      const tip = kk % 2 === 1, rad = (1 + (hash(i, kk) - .5) * .25 * v) * (v === 1 ? (tip ? 1.06 : .86) : 1 + .04 * v);
-      const drop = v === 1 ? (tip ? .24 : .05) * hh * (.7 + .6 * hash(kk + 9, i)) : v > .5 ? .04 * hh * hash(i + 4, kk) : 0;
+      const row = Math.floor(j / (seg + 1)), kk = j % (seg + 1) % seg, v = row / HS, lobe = lobeOf(kk), rnd = hash(Math.round(kk / seg * B) % B + 3, i);
+      const twig = fine ? Math.cos(kk / seg * 2 * PI * B * 4) * v * v * v : 0;
+      const rad = (v ? Math.pow(v, .2) : 1) * (1 + v * v * (-.15 + .26 * lobe * (.8 + .4 * rnd)) + twig * .022);
+      const drop = hh * (.27 * lobe * (.6 + .7 * rnd) * v * v * v + .03 * v + twig * .02);
       p.setXYZ(j, p.getX(j) * rad, p.getY(j) - drop, p.getZ(j) * rad);
+    }
+    g.computeVertexNormals();
+    for (let row = 0; row <= HS; row++) {   // cierra la costura para que no se note una raya
+      const a = row * (seg + 1), b = a + seg, q = g.attributes.normal, m = new V3(q.getX(a) + q.getX(b), q.getY(a) + q.getY(b), q.getZ(a) + q.getZ(b)).normalize();
+      q.setXYZ(a, m.x, m.y, m.z); q.setXYZ(b, m.x, m.y, m.z);
     }
     g.rotateY(hash(i, 1) * PI); g.translate(0, yb + hh / 2, 0);
     tiers.push({ y: yb - .06 * hh, r });
-    parts.push(paint(g, (x, y, z) => {
-      const v = clamp((yb + hh - y) / hh, 0, 1.2), n = hash(Math.round(x * 50), Math.round(z * 50) + i);
-      if (v < .3 ? n > .25 : v < .62 ? n > .62 : false) c.copy(snowC).multiplyScalar(.85 + n * .15);
-      else c.copy(v > .95 ? light : mid).lerp(dark, clamp(1 - v, 0, 1) * .8).lerp(light, n * .25);
+    parts.push(tint(g, (x, y, z, j) => {
+      const v = Math.floor(j / (seg + 1)) / HS, lobe = lobeOf(j % (seg + 1) % seg), n = noise(x * 3.1 + i * 5.3 + 40, z * 3.1 + 40);
+      c.copy(dark).lerp(mid, smooth(.3, .85, v)).lerp(light, smooth(.7, 1, v) * (.3 + .5 * n)).multiplyScalar(.72 + .28 * lobe);
+      c.lerp(snowC, smooth(.82, .5, v + (n - .5) * .75) * .95);
       return [c.r, c.g, c.b];
     }));
   }
-  parts.push(paint(new T.CylinderGeometry(.07, .17, 1.2, 7).translate(0, .6, 0), () => [.06, .028, .015]));
-  parts.push(paint(new T.ConeGeometry(.12, .5, 6).translate(0, Ht + .05, 0), (x, y) => y > Ht + .1 ? [.85, .9, 1] : [mid.r, mid.g, mid.b]));
-  return { geo: mergeGeos(parts), tiers, top: Ht + .3 };
+  parts.push(tint(new T.CylinderGeometry(.07, .17, 1.2, 10).translate(0, .6, 0), () => [.06, .028, .015]));
+  parts.push(tint(new T.ConeGeometry(.05, .24, 10).translate(0, Ht - .19, 0), () => [.8, .86, .97]));
+  return { geo: join(parts), tiers, top: Ht - .02 };
 }
-const pineNear = pineSet(true), pineFar = pineSet(false);
-const pineMat = new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .9, side: T.DoubleSide });
+// cuatro versiones del mismo pino, cada vez más livianas: el decorado (de cerca), los cercanos, los medianos y los del fondo
+const pineHero = pineSet(144, 9, 8), pineNear = pineSet(45, 9, 3), pineMid = pineSet(27, 6, 3), pineFar = pineSet(18, 6, 2);
+const pineMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: T.DoubleSide });
 const pineParts = set => [[set.geo, pineMat, null]];
 /* árbol de copa redonda: tronco con ramas, copa de bultos y hojitas sueltas, con nieve arriba */
 function roundSet(seed) {
   const parts = [], R = (a, b) => hash(seed * 13.1 + a, b * 7.7);
   const bark = [.05, .025, .014], greens = [[.008, .05, .025], [.014, .08, .036], [.03, .14, .05], [.005, .032, .018]], snowC = [.8, .86, .97];
-  parts.push(paint(new T.CylinderGeometry(.11, .2, 2.1, 8, 3).translate(0, 1.05, 0), () => bark));
+  parts.push(tint(new T.CylinderGeometry(.11, .2, 2.1, 12).translate(0, 1.05, 0), () => bark));
   for (let b = 0; b < 3; b++) {
-    const a = b / 3 * 2 * PI + R(b, 1), br = new T.CylinderGeometry(.04, .07, 1, 6);
-    br.translate(0, .5, 0); br.rotateZ(.75); br.rotateY(a); br.translate(0, 1.4 + b * .2, 0); parts.push(paint(br, () => bark));
+    const a = b / 3 * 2 * PI + R(b, 1), br = new T.CylinderGeometry(.04, .07, 1, 8);
+    br.translate(0, .5, 0); br.rotateZ(.75); br.rotateY(a); br.translate(0, 1.4 + b * .2, 0); parts.push(tint(br, () => bark));
   }
   const blobs = [[0, 2.65, 0, 1.15]];
   for (let b = 0; b < 6; b++) { const a = b / 6 * 2 * PI + R(b, 2); blobs.push([Math.cos(a) * .85, 2.2 + R(b, 3) * .9, Math.sin(a) * .85, .62 + R(b, 4) * .35]); }
   blobs.forEach(([bx, by, bz, br], q) => {
-    const g = new T.IcosahedronGeometry(br, 1), p = g.attributes.position;
+    const g = new T.SphereGeometry(br, 14, 9), p = g.attributes.position;
     for (let j = 0; j < p.count; j++) {
-      const x = p.getX(j), y = p.getY(j), z = p.getZ(j), s = .86 + .28 * noise(x * 2.3 + seed * 5 + q, z * 2.3 + y * 1.7);
+      const x = p.getX(j), y = p.getY(j), z = p.getZ(j), s = .86 + .28 * noise(x * 2.3 + seed * 5 + q + 20, z * 2.3 + y * 1.7 + 20);
       p.setXYZ(j, x * s + bx, y * s * .88 + by, z * s + bz);
     }
-    parts.push(paint(g, (x, y, z) => {
-      const ny = (y - by) / br, n = hash(Math.round(x * 30) + q, Math.round(z * 30) + seed);
-      return ny > .6 && n > .45 ? snowC : greens[(n * 4) | 0];
+    parts.push(tint(g, (x, y, z) => {   // copa esponjosa: verdes que se mezclan y nieve que se difumina arriba
+      const ny = (y - by) / br, n = noise(x * 3.4 + q + 30, z * 3.4 + y * 2.6 + 30), m = noise(x * 1.7 + 60, y * 1.7 + z + 60), sn = smooth(.42, .72, ny + (n - .5) * .5), a = greens[3], b = greens[2];
+      return [0, 1, 2].map(k => lerp(lerp(a[k], b[k], clamp(n * .8 + m * .5 - .2, 0, 1)), snowC[k], sn));
     }));
   });
   // hojitas sueltas que asoman por el borde
-  const L = 170, pos = new Float32Array(L * 9), col = new Float32Array(L * 9), d = new V3(), t1 = new V3(), t2 = new V3();
+  const L = 170, pos = new Float32Array(L * 9), col = new Float32Array(L * 9), nor = new Float32Array(L * 9), d = new V3(), t1 = new V3(), t2 = new V3();
   for (let l = 0; l < L; l++) {
     const [bx, by, bz, br] = blobs[(R(l, 5) * blobs.length) | 0];
     d.set(R(l, 6) - .5, R(l, 7) - .35, R(l, 8) - .5).normalize();
@@ -542,11 +636,11 @@ function roundSet(seed) {
     t1.set(R(l, 10) - .5, R(l, 11) - .5, R(l, 12) - .5).normalize().multiplyScalar(s); t2.crossVectors(d, t1).normalize().multiplyScalar(s * .6);
     pos.set([cx - t1.x, cy - t1.y, cz - t1.z, cx + t1.x, cy + t1.y, cz + t1.z, cx + t2.x + d.x * s, cy + t2.y + d.y * s, cz + t2.z + d.z * s], l * 9);
     const cc = d.y > .7 && R(l, 13) > .65 ? snowC : greens[(R(l, 14) * 4) | 0];
-    for (let v = 0; v < 3; v++) col.set(cc, l * 9 + v * 3);
+    for (let v = 0; v < 3; v++) { col.set(cc, l * 9 + v * 3); nor.set([d.x, d.y, d.z], l * 9 + v * 3); }
   }
-  const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.BufferAttribute(pos, 3)); lg.setAttribute('color', new T.BufferAttribute(col, 3));
+  const lg = new T.BufferGeometry(); lg.setAttribute('position', new T.BufferAttribute(pos, 3)); lg.setAttribute('color', new T.BufferAttribute(col, 3)); lg.setAttribute('normal', new T.BufferAttribute(nor, 3));
   parts.push(lg);
-  return mergeGeos(parts);
+  return join(parts);
 }
 const roundGeos = [roundSet(1), roundSet(2)];
 const SNOWMAN = new V3(4.7, 0, -.3);   // a un lado del camino, para que no tape la puerta de la cabaña
@@ -556,9 +650,10 @@ const pathDist = (x, z) => { let m = 1e9; for (const q of PATH_PTS) m = Math.min
 const freeSpot = (x, z, y) => !(y > 18 || y < LAKE.y + .4
   || Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < 1.18 || Math.hypot(x - 7, z + 8.5) < 7 || Math.hypot(x - TREE_POS.x, z - TREE_POS.z) < 4.5
   || Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.r + 2 || Math.hypot(x - SNOWMAN.x, z - SNOWMAN.z) < 2.5
-  || (z < BOOK_POS.z - 3 && z > LAKE.z && Math.abs(x) < 9) || pathDist(x, z) < 1.6);
+  || (z < BOOK_POS.z - 3 && z > LAKE.z && Math.abs(x) < 9) || pathDist(x, z) < 1.6
+  || (z > BOOK_POS.z && z < BOOK_POS.z + 28 && Math.abs(x - BOOK_POS.x - .6) < 3.4));   // por aquí entra volando la cámara: sin árboles en medio
 {
-  const near = [], far = [], rnd = [[], []];
+  const near = [], far = [], rnd = [[], []], away = s => Math.hypot(s[0] - BOOK_POS.x, s[2] - BOOK_POS.z);
   for (let i = 0; i < 3000 && near.length + far.length < 440; i++) {
     const a = Math.random() * 2 * PI, r = 7 + Math.pow(Math.random(), .9) * 85;
     const x = BOOK_POS.x + Math.cos(a) * r, z = BOOK_POS.z + Math.sin(a) * r, y = groundH(x, z);
@@ -567,37 +662,29 @@ const freeSpot = (x, z, y) => !(y > 18 || y < LAKE.y + .4
     if (r < 45 && Math.random() < .22) rnd[i % 2].push([x, y - .08, z, .8 + Math.random() * .6]);
     else (r < 24 ? near : far).push([x, y - .12, z, .75 + Math.random() * 1.2]);
   }
-  rnd.forEach((spots, v) => {
-    const im = new T.InstancedMesh(roundGeos[v], pineMat, spots.length), d = new T.Object3D();
-    spots.forEach((s, i) => { d.position.set(s[0], s[1], s[2]); d.rotation.y = hash(s[2], s[0]) * 6.28; d.scale.setScalar(s[3]); d.updateMatrix(); im.setMatrixAt(i, d.matrix); });
-    im.castShadow = im.receiveShadow = true; scene.add(im);
-  });
+  const dummy = new T.Object3D();
+  rnd.forEach((spots, v) => scatter(roundGeos[v], pineMat, spots.map(s => {
+    dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = hash(s[2], s[0]) * 6.28; dummy.scale.setScalar(s[3]); dummy.updateMatrix(); return dummy.matrix.clone();
+  }), 22, im => { im.castShadow = im.receiveShadow = true; }));
   // un anillo de bosque alrededor de la aldea
   for (let i = 0; i < 40; i++) {
     const a = i / 40 * 2 * PI + hash(i, 77), r = VILLAGE.r + 3 + hash(i, 78) * 7, x = VILLAGE.x + Math.cos(a) * r, z = VILLAGE.z + Math.sin(a) * r;
     if (Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < 1.15) continue;
     far.push([x, groundH(x, z) - .12, z, .8 + hash(i, 79) * 1.1]);
   }
-  const dummy = new T.Object3D();
-  [[pineNear, near], [pineFar, far]].forEach(([set, spots], k) => {
-    for (const [geo, mat, depth] of pineParts(set)) {
-      const im = new T.InstancedMesh(geo, mat, spots.length);
-      spots.forEach((s, i) => {
-        dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = hash(s[0], s[2]) * 6.28;
-        dummy.scale.set(s[3], s[3] * (1 + hash(s[2], s[0]) * .3), s[3]); dummy.updateMatrix(); im.setMatrixAt(i, dummy.matrix);
-      });
-      im.castShadow = k === 0; im.receiveShadow = true; if (depth) im.customDepthMaterial = depth; scene.add(im);
-      if (k === 0) { im.layers.set(1); camera.layers.enable(1); } // el reflejo del lago se salta los pinos cercanos
-    }
-  });
+  camera.layers.enable(1);   // el reflejo del lago se salta los pinos cercanos (capa 1)
+  [[pineNear, near], [pineMid, far.filter(s => away(s) < 42)], [pineFar, far.filter(s => away(s) >= 42)]].forEach(([set, spots], k) => scatter(set.geo, pineMat, spots.map(s => {
+    dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = hash(s[0], s[2]) * 6.28;
+    dummy.scale.set(s[3], s[3] * (1 + hash(s[2], s[0]) * .3), s[3]); dummy.updateMatrix(); return dummy.matrix.clone();
+  }), [10, 22, 30][k], im => { im.castShadow = k === 0; im.receiveShadow = true; if (k === 0) im.layers.set(1); }));
 }
 
 /* árbol de navidad decorado */
 const bulbs = [0xff3b4e, 0xffd35a, 0x4fd2ff, 0xff8cf0].map(c => new T.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1 }));
 {
   const tree = new T.Group(); tree.position.copy(TREE_POS); tree.scale.setScalar(2.1);
-  for (const [geo, mat, depth] of pineParts(pineNear)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; if (depth) m.customDepthMaterial = depth; tree.add(m); }
-  const bg = new T.SphereGeometry(.05, 10, 8);
+  for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tree.add(m); }
+  const bg = new T.SphereGeometry(.05, 16, 12);
   // bolitas colgando del borde de cada piso
   let bi = 0;
   pineNear.tiers.forEach((tr, i) => {
@@ -611,7 +698,7 @@ const bulbs = [0xff3b4e, 0xffd35a, 0x4fd2ff, 0xff8cf0].map(c => new T.MeshStanda
   const star = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: .06, bevelEnabled: false }).translate(0, 0, -.03), new T.MeshStandardMaterial({ color: 0xffd76a, emissive: 0xffc23a, emissiveIntensity: 1.6 }));
   star.position.y = pineNear.top + .1; tree.add(star);
   const pl = new T.PointLight(0xffb45a, 1.3, 9, 2); pl.position.set(0, 1.8, .6); tree.add(pl);
-  scene.add(tree);
+  scene.add(tree); bake(tree);
 }
 
 /* cabaña de troncos acogedora */
@@ -619,14 +706,17 @@ const chimTop = new V3(), DOOR = {};
 {
   const g = new T.Group(), cx0 = 7, cz0 = -8.5;
   g.position.set(cx0, groundH(cx0, cz0) - .05, cz0); g.rotation.y = -.62;
-  const M = (c, o = {}) => new T.MeshStandardMaterial(Object.assign({ color: c, roughness: .85, flatShading: true }, o));
+  const M = (c, o = {}) => new T.MeshStandardMaterial(Object.assign({ color: c, roughness: .85 }, o));
   const logM = [M(0x8a5230), M(0x744222), M(0x9a6038)], dark = M(0x24160d), trim = M(0x3e2414), roofM = M(0x5b2a22),
     snowM = M(0xf2f6ff, { roughness: .95 }), stoneM = [M(0x6b7080), M(0x575c6b), M(0x7b8090)], shutM = M(0x2f6a42),
     ice = M(0xd6efff, { emissive: 0x1a3350, roughness: .15, transparent: true, opacity: .85 }),
     warm = new T.MeshStandardMaterial({ color: 0xffc070, emissive: 0xffa040, emissiveIntensity: 1.9 }),
     red = M(0xb3202c), gold = M(0xe0b44a, { metalness: .6, roughness: .35 }), curtain = M(0xc23a2e, { emissive: 0x501008 });
-  const BOX = new T.BoxGeometry(1, 1, 1), CYL = new T.CylinderGeometry(1, 1, 1, 10), SPH = new T.SphereGeometry(1, 14, 10), CONE = new T.ConeGeometry(1, 1, 6), TOR = new T.TorusGeometry(1, .3, 8, 22);
+  const BOX = new T.BoxGeometry(1, 1, 1), CYL = new T.CylinderGeometry(1, 1, 1, 18), SPH = new T.SphereGeometry(1, 20, 14), CONE = new T.ConeGeometry(1, 1, 8), TOR = new T.TorusGeometry(1, .3, 12, 32);
   const add = (geo, mat, p, s, r = [0, 0, 0], par = g, sh = true) => {
+    if (geo === BOX) {   // cantos redondeados; la nieve, bien esponjosa
+      const mn = Math.min(...s), sn = mat === snowM; geo = rbox(s[0], s[1], s[2], sn ? mn * .48 : Math.min(.05, mn * .3), sn ? 3 : 1); s = [1, 1, 1];
+    }
     const m = new T.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r);
     m.castShadow = sh; m.receiveShadow = true; par.add(m); return m;
   };
@@ -728,6 +818,7 @@ const chimTop = new V3(), DOOR = {};
     near: wpt(0, base + 1.4, z0 + 2.3), inn: wpt(0, base + 1.25, z0 - .5),
     path: [wpt(0, .14, WD / 2 + 2.3), wpt(0, .26, WD / 2 + 1.42), wpt(0, .36, WD / 2 + .75), wpt(0, .36, z0 + .3)]
   });
+  bake(g, DOOR.pivot, DOOR.hit);
 }
 /* aldea navideña a lo lejos */
 {
@@ -736,8 +827,8 @@ const chimTop = new V3(), DOOR = {};
   const wallM = [M(0xa8322d), M(0xe6d8bb), M(0x3d5f8c), M(0xc99b45), M(0x7a5234), M(0x2f6a4f), M(0xd9c7a6)];
   const roofM = M(0x46271f), snowM = M(0xf0f5ff, { roughness: .95 }), doorM = M(0x3a2416), wreathM = M(0x1f5a35), stone = M(0x8a8d99), dark = M(0x222226);
   const winM = new T.MeshStandardMaterial({ color: 0xffc070, emissive: 0xffa040, emissiveIntensity: 2.2 });
-  const BOX = new T.BoxGeometry(1, 1, 1), PL = new T.PlaneGeometry(1, 1), CY = new T.CylinderGeometry(1, 1, 1, 8), PRISM = new T.CylinderGeometry(1, 1, 1, 3), TOR = new T.TorusGeometry(1, .3, 6, 14);
-  const add = (par, geo, mat, p, s, r = [0, 0, 0]) => { const m = new T.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); m.castShadow = m.receiveShadow = true; par.add(m); return m; };
+  const BOX = new T.BoxGeometry(1, 1, 1), PL = new T.PlaneGeometry(1, 1), CY = new T.CylinderGeometry(1, 1, 1, 10), PRISM = new T.CylinderGeometry(1, 1, 1, 3), TOR = new T.TorusGeometry(1, .3, 6, 16);
+  const add = (par, geo, mat, p, s, r = [0, 0, 0]) => { if (geo === BOX && mat === snowM) { geo = rbox(s[0], s[1], s[2], Math.min(...s) * .48, 2); s = [1, 1, 1]; } const m = new T.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); m.castShadow = m.receiveShadow = true; par.add(m); return m; };
   const lp = [], lc = [], hp = [], hc = [], cols = [[1, .23, .3], [1, .83, .35], [.31, .82, 1], [1, .55, .94], [.5, 1, .5]];
   const wp = (obj, x, y, z) => new V3(x, y, z).applyMatrix4(obj.matrixWorld);
   const house = (x, z, w, d, h, wm, i, tower) => {
@@ -809,6 +900,7 @@ const chimTop = new V3(), DOOR = {};
     m.frustumCulled = false; scene.add(m);
   };
   pts(lp, lc, .14, .6); pts(hp, null, 1.1, .08);
+  bake(V);
 }
 
 /* muñeco de nieve que saluda con su brazo de ramita */
@@ -819,15 +911,15 @@ const waveArm = new T.Group();
   const S = new T.MeshStandardMaterial({ color: 0xf2f6ff, roughness: .95 }), coal = new T.MeshStandardMaterial({ color: 0x111111, roughness: .6 }),
     carrot = new T.MeshStandardMaterial({ color: 0xff7a1a, roughness: .7 }), red = new T.MeshStandardMaterial({ color: 0xb3202c, roughness: .9 }),
     hat = new T.MeshStandardMaterial({ color: 0x1a1a1a, roughness: .7 }), wood = new T.MeshStandardMaterial({ color: 0x4a3020, roughness: .95 });
-  const SP = new T.SphereGeometry(1, 24, 16), CY = new T.CylinderGeometry(1, 1, 1, 12);
+  const SP = new T.SphereGeometry(1, 32, 22), CY = new T.CylinderGeometry(1, 1, 1, 28);
   const a = (geo, mat, p, s, r = [0, 0, 0], par = g) => { const m = new T.Mesh(geo, mat); m.position.set(...p); m.scale.set(...s); m.rotation.set(...r); m.castShadow = m.receiveShadow = true; par.add(m); return m; };
   a(SP, S, [0, .42, 0], [.48, .44, .48]); a(SP, S, [0, 1.02, 0], [.34, .32, .34]); a(SP, S, [0, 1.5, 0], [.24, .23, .24]);
-  a(new T.ConeGeometry(1, 1, 10), carrot, [0, 1.49, .32], [.045, .26, .045], [PI / 2, 0, 0]);
+  a(new T.ConeGeometry(1, 1, 20), carrot, [0, 1.49, .32], [.045, .26, .045], [PI / 2, 0, 0]);
   for (const ex of [-.08, .08]) a(SP, coal, [ex, 1.57, .2], [.032, .032, .032]);
   for (let k = 0; k < 5; k++) { const ang = -.6 + k * .3; a(SP, coal, [Math.sin(ang) * .17, 1.43 - Math.cos(ang) * .06 - .04, .2 - Math.abs(ang) * .04], [.018, .018, .018]); }
   for (let k = 0; k < 3; k++) a(SP, coal, [0, .9 + k * .15, .32 - Math.abs(k - 1) * .02], [.035, .035, .035]);
   a(new T.TorusGeometry(1, .32, 10, 24), red, [0, 1.3, 0], [.25, .25, .42], [PI / 2, 0, 0]);
-  a(new T.BoxGeometry(1, 1, 1), red, [.15, 1.1, .2], [.1, .34, .04], [0, 0, .2]);
+  a(rbox(.1, .34, .04, .018, 2), red, [.15, 1.1, .2], [1, 1, 1], [0, 0, .2]);
   a(CY, hat, [0, 1.66, 0], [.22, .04, .22]); a(CY, hat, [0, 1.83, 0], [.15, .32, .15]); a(CY, red, [0, 1.71, 0], [.155, .05, .155]);
   const stick = (par, len) => {
     a(CY, wood, [len / 2, 0, 0], [.022, len, .022], [0, 0, PI / 2], par);
@@ -837,7 +929,8 @@ const waveArm = new T.Group();
   };
   waveArm.position.set(.3, 1.08, 0); g.add(waveArm); stick(waveArm, .62);
   const rest = new T.Group(); rest.position.set(-.3, 1.06, 0); rest.rotation.set(0, PI, -.45); g.add(rest); stick(rest, .55);
-  scene.add(g);
+  waveArm.traverse(o => { o.castShadow = false; });   // la ramita que saluda no proyecta sombra: así las sombras no hay que recalcularlas a cada rato
+  scene.add(g); bake(g, waveArm);
 }
 
 /* jardín nocturno: camino de piedras, faroles de piedra, hierba escarchada con campanillas, luciérnagas y farolillos en el cielo */
@@ -849,13 +942,15 @@ const waveArm = new T.Group();
     const m = new T.Points(g, mat); m.frustumCulled = false; scene.add(m); return m;
   };
   // piedras planas del camino, con un polvito de nieve
-  const sg = new T.CylinderGeometry(1, 1, .14, 10, 1), sp = sg.attributes.position;
-  for (let j = 0; j < sp.count; j++) {
-    const x = sp.getX(j), y = sp.getY(j), z = sp.getZ(j), a = Math.atan2(z, x), r = .8 + .3 * noise(Math.cos(a) * 1.6 + 3, Math.sin(a) * 1.6 + 3);
-    sp.setXYZ(j, x * r, y > 0 ? y + .035 * (1 - Math.hypot(x, z)) : y, z * r);
-  }
-  const stoneGeo = mergeGeos([paint(sg, (x, y, z) => y > .06 ? (hash(Math.round(x * 9), Math.round(z * 9)) > .62 ? [.8, .84, .93] : [.16, .16, .22]) : [.05, .05, .08])]);
-  const stones = new T.InstancedMesh(stoneGeo, new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .95 }), 22), d = new T.Object3D();
+  // lajas de canto rodado: contorno irregular, borde redondeado y nieve que se difumina
+  const rim = a => .82 + .3 * noise(Math.cos(a) * 1.6 + 3, Math.sin(a) * 1.6 + 3);
+  const stoneGeo = tint(loft(32, [[0, .105], [.3, .107], [.55, .104], [.76, .097], [.9, .08], [.98, .045], [1, 0], [.97, -.06]].map(([r, y]) => a => {
+    const q = r * rim(a), x = Math.cos(a) * q, z = Math.sin(a) * q; return [x, y + (r < .95 ? (noise(x * 2.4 + 9, z * 2.4 + 9) - .5) * .022 : 0), z];
+  })), (x, y, z) => {
+    const n = noise(x * 3 + 20, z * 3 + 20), f = noise(x * 11 + 50, z * 11 + 50), sn = smooth(.5, .74, noise(x * 1.7 + 31, z * 1.7 + 12) + (f - .5) * .2) * smooth(.03, .09, y), b = (.13 + .1 * n + .04 * f) * (.45 + .55 * smooth(-.04, .08, y));
+    return [lerp(b, .8, sn), lerp(b * 1.01, .84, sn), lerp(b * 1.3, .93, sn)];
+  });
+  const stones = new T.InstancedMesh(stoneGeo, new T.MeshStandardMaterial({ vertexColors: true, roughness: .92 }), 22), d = new T.Object3D();
   let ns = 0;
   for (let i = 1; i < PATH_PTS.length && ns < 22; i += 3, ns++) {
     const q = PATH_PTS[i], o = (ns % 2 ? 1 : -1) * .12;
@@ -864,38 +959,61 @@ const waveArm = new T.Group();
   }
   stones.count = ns; stones.receiveShadow = true; scene.add(stones);
   // faroles de piedra encendidos a los lados del camino
-  const stoneM = new T.MeshStandardMaterial({ color: 0x8c8fa8, roughness: .9, flatShading: true }), snowM = new T.MeshStandardMaterial({ color: 0xf0f4ff, roughness: .95 });
+  const stoneM = new T.MeshStandardMaterial({ color: 0x8c8fa8, roughness: .9 }), snowM = new T.MeshStandardMaterial({ color: 0xf0f4ff, roughness: .95 });
+  // tejadito de cuatro aguas con esquinas suaves y aleros apenas levantados
+  const roofG = (R, H) => {
+    const sq = a => 1 / Math.pow(Math.pow(Math.abs(Math.cos(a)), 5) + Math.pow(Math.abs(Math.sin(a)), 5), .2);
+    const ring = (r, y, up) => a => { const q = sq(a), s = R * .74 * r * q; return [Math.cos(a) * s, y + up * (q - 1) * .16, Math.sin(a) * s]; };
+    return loft(40, [ring(0, H * .5, 0), ring(.12, H * .46, 0), ring(.32, H * .22, .1), ring(.55, -H * .06, .3), ring(.78, -H * .3, .6), ring(.95, -H * .43, 1), ring(1, -H * .52, 1), ring(.94, -H * .6, 1), ring(.5, -H * .55, .3), ring(0, -H * .5, 0)]);
+  };
+  const lamps = new T.Group(); scene.add(lamps);
   const lightM = new T.MeshStandardMaterial({ color: 0xffc070, emissive: 0xffa040, emissiveIntensity: 2.4 });
   const halos = [];
   [8, 19, 30, 41, 53].forEach((idx, n) => {
     const a = PATH_PTS[idx - 1], b = PATH_PTS[idx + 1], q = PATH_PTS[idx], side = n % 2 ? 1 : -1;
     const tx = b.x - a.x, tz = b.z - a.z, tl = Math.hypot(tx, tz), x = q.x - tz / tl * .8 * side, z = q.z + tx / tl * .8 * side;
-    const g = new T.Group(); g.position.set(x, groundH(x, z) - .03, z); g.rotation.y = hash(n, 8); g.scale.setScalar(1.1); scene.add(g);
+    const g = new T.Group(); g.position.set(x, groundH(x, z) - .03, z); g.rotation.y = hash(n, 8); g.scale.setScalar(1.1); lamps.add(g);
     const add = (geo, m, y, ry = 0) => { const k = new T.Mesh(geo, m); k.position.y = y; k.rotation.y = ry; k.castShadow = k.receiveShadow = true; g.add(k); };
-    add(new T.CylinderGeometry(.2, .25, .1, 8), stoneM, .05);
-    add(new T.CylinderGeometry(.07, .09, .45, 8), stoneM, .32);
-    add(new T.BoxGeometry(.36, .06, .36), stoneM, .57);
-    add(new T.BoxGeometry(.2, .2, .2), lightM, .7);
-    for (const [px, pz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const k = new T.Mesh(new T.BoxGeometry(.04, .22, .04), stoneM); k.position.set(px * .11, .7, pz * .11); g.add(k); }
-    add(new T.ConeGeometry(.33, .17, 4), stoneM, .89, PI / 4);
-    add(new T.ConeGeometry(.29, .12, 4), snowM, .94, PI / 4);
-    add(new T.SphereGeometry(.045, 8, 6), stoneM, 1.02);
+    const disc = (R, y0, y1, r2 = R) => loft(28, [[0, y1], [r2 * .8, y1], [r2 * .96, y1 - .008], [r2, y1 - .025], [R, y0]].map(([r, y]) => a => [Math.cos(a) * r, y, Math.sin(a) * r]));
+    add(disc(.25, 0, .1, .21), stoneM, 0);
+    add(new T.CylinderGeometry(.065, .1, .47, 20), stoneM, .32);
+    add(rbox(.36, .07, .36, .03, 2), stoneM, .57);
+    add(rbox(.2, .2, .2, .03), lightM, .7);
+    for (const [px, pz] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) { const k = new T.Mesh(rbox(.04, .22, .04, .014), stoneM); k.position.set(px * .11, .7, pz * .11); g.add(k); }
+    add(roofG(.35, .18), stoneM, .9);
+    add(roofG(.31, .15), snowM, .945);
+    add(new T.SphereGeometry(.045, 16, 12), stoneM, 1.02);
     g.updateMatrixWorld(true); halos.push(new V3(0, .7, 0).applyMatrix4(g.matrixWorld));
     if (n === 1 || n === 3) { const pl = new T.PointLight(0xffb060, 1.2, 7, 2); pl.position.set(0, .75, 0); g.add(pl); }
   });
+  bake(lamps);
   cloud([['position', halos.flatMap(v => [v.x, v.y, v.z]), 3]], pointsMat(
     `uniform float uT,uSize;varying float vA;void main(){vec4 mv=modelViewMatrix*vec4(position,1.);vA=.85+.15*sin(uT*3.+position.x*5.);gl_PointSize=uSize*(300./-mv.z);gl_Position=projectionMatrix*mv;}`,
     `varying float vA;void main(){float d=length(gl_PointCoord-.5);float a=pow(smoothstep(.5,0.,d),2.);gl_FragColor=vec4(vec3(1.,.66,.3)*a*vA,1.);}`, 1.6));
   // hierba escarchada en matas, con campanillas blancas de invierno
-  const bl = [], bc = [];
-  for (let b = 0; b < 9; b++) {
-    const a = hash(b, 1) * 2 * PI, r = hash(b, 2) * .07, h = .16 + hash(b, 3) * .24, w = .022, lean = .05 + hash(b, 4) * .1;
-    const cx = Math.cos(a) * r, cz = Math.sin(a) * r, px = -Math.sin(a) * w, pz = Math.cos(a) * w;
-    bl.push(cx + px, 0, cz + pz, cx - px, 0, cz - pz, cx + Math.cos(a) * lean, h, cz + Math.sin(a) * lean);
-    const tip = hash(b, 5) > .7 ? [.4, .47, .55] : [.03, .11, .05];
-    bc.push(.005, .02, .012, .005, .02, .012, ...tip);
+  // cada hoja es una curva que se afina y se dobla hacia afuera, con la punta escarchada
+  const bl = [], bc = [], bn = [], bi = [];
+  for (let b = 0; b < 11; b++) {
+    const a = hash(b, 1) * 2 * PI, r = hash(b, 2) * .07, h = .13 + hash(b, 3) * .2, w = .017, lean = .07 + hash(b, 4) * .13, ca = Math.cos(a), sa = Math.sin(a), o = bl.length / 3;
+    const frost = hash(b, 5) > .55 ? [.46, .54, .62] : [.13, .27, .19];
+    for (const [t, ww, col] of [[0, .8, [.02, .055, .035]], [.45, 1, [.03, .11, .06]], [.8, .6, [.07, .19, .12]]]) {
+      const f = r + lean * t * t, y = h * (t - .12 * t * t);
+      bl.push(ca * f - sa * w * ww, y, sa * f + ca * w * ww, ca * f + sa * w * ww, y, sa * f - ca * w * ww); bc.push(...col, ...col);
+      for (let q = 0; q < 2; q++) bn.push(ca * .4, .9, sa * .4);
+    }
+    bl.push(ca * (r + lean), h * .88, sa * (r + lean)); bc.push(...frost); bn.push(ca * .4, .9, sa * .4);
+    bi.push(o, o + 1, o + 2, o + 1, o + 3, o + 2, o + 2, o + 3, o + 4, o + 3, o + 5, o + 4, o + 4, o + 5, o + 6);
   }
-  const tuft = new T.BufferGeometry(); tuft.setAttribute('position', new T.BufferAttribute(new Float32Array(bl), 3)); tuft.setAttribute('color', new T.BufferAttribute(new Float32Array(bc), 3)); tuft.computeVertexNormals();
+  const tuft = new T.BufferGeometry(); tuft.setAttribute('position', new T.BufferAttribute(new Float32Array(bl), 3)); tuft.setAttribute('color', new T.BufferAttribute(new Float32Array(bc), 3)); tuft.setAttribute('normal', new T.BufferAttribute(new Float32Array(bn), 3)); tuft.setIndex(bi);
+  // el pasto recibe la luz como la nieve de abajo (sin caras negras) y se mece apenas con el viento
+  const grassM = new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 1 });
+  grassM.onBeforeCompile = sh => {
+    sh.uniforms.uT = U.time; sh.uniforms.uW = { value: reduce ? 0 : 1 };
+    sh.vertexShader = 'uniform float uT,uW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      float wph=instanceMatrix[3].x*.9+instanceMatrix[3].z*.7;float wb=position.y*position.y*2.2*uW;
+      transformed.x+=(sin(uT*1.3+wph)+.4*sin(uT*2.9+wph*2.3))*wb*.35;transformed.z+=cos(uT*1.1+wph*1.3)*wb*.25;`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n\tnormal = normalize(vNormal);');
+  };
   const flowerGeo = mergeGeos([
     paint(new T.CylinderGeometry(.004, .005, .24, 3).translate(0, .12, 0), () => [.15, .3, .2]),
     paint(new T.ConeGeometry(.026, .05, 6, 1, true).translate(0, .25, 0), () => [.95, .97, 1])
@@ -907,15 +1025,13 @@ const waveArm = new T.Group();
     if (Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < 1.1 || Math.hypot(x - 7, z + 8.5) < 3.6) continue;
     spots.push([x, groundH(x, z) - .03, z]);
   }
-  const grass = new T.InstancedMesh(tuft, new T.MeshStandardMaterial({ vertexColors: true, side: T.DoubleSide, roughness: 1 }), spots.length);
-  const flowers = new T.InstancedMesh(flowerGeo, new T.MeshStandardMaterial({ vertexColors: true, roughness: .8, emissive: 0x262a3a }), spots.length);
-  let nf = 0;
+  const GM = [], FM = [];
   spots.forEach(([x, y, z], i) => {
-    d.position.set(x, y, z); d.rotation.set(0, hash(x, z) * 6.28, 0); d.scale.setScalar(.8 + hash(z, x) * .7); d.updateMatrix(); grass.setMatrixAt(i, d.matrix);
-    if (hash(i, 31) < .3) { d.position.x += .05; d.rotation.set((hash(i, 32) - .5) * .3, hash(i, 33) * 6, (hash(i, 34) - .5) * .3); d.updateMatrix(); flowers.setMatrixAt(nf++, d.matrix); }
+    d.position.set(x, y, z); d.rotation.set(0, hash(x, z) * 6.28, 0); d.scale.setScalar(.8 + hash(z, x) * .7); d.updateMatrix(); GM.push(d.matrix.clone());
+    if (hash(i, 31) < .3) { d.position.x += .05; d.rotation.set((hash(i, 32) - .5) * .3, hash(i, 33) * 6, (hash(i, 34) - .5) * .3); d.updateMatrix(); FM.push(d.matrix.clone()); }
   });
-  flowers.count = nf; grass.receiveShadow = true;
-  for (const m of [grass, flowers]) { m.layers.set(1); scene.add(m); }
+  scatter(tuft, grassM, GM, 10, im => { im.receiveShadow = true; im.layers.set(1); });
+  scatter(flowerGeo, new T.MeshStandardMaterial({ vertexColors: true, roughness: .8, emissive: 0x262a3a }), FM, 14, im => im.layers.set(1));
   // luciérnagas mágicas que flotan cerca del suelo
   const FF = 120, fp = [], fph = [];
   for (let i = 0; i < FF; i++) {
@@ -1323,7 +1439,7 @@ const coverSnow = new T.Group(); coverSnow.position.set(0, CT + .004, 0); hinge.
 /* resplandor que invita a tocar */
 const glowC = document.createElement('canvas'); glowC.width = glowC.height = 128;
 { const g = glowC.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64); gr.addColorStop(0, 'rgba(255,210,130,.55)'); gr.addColorStop(1, 'rgba(255,170,80,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
-const glow = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(glowC), blending: T.AdditiveBlending, depthWrite: false, transparent: true }));
+const glow = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(glowC), blending: T.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true }));   // sin prueba de profundidad: antes la nieve lo cortaba en una línea recta
 glow.scale.set(3, 3, 1); glow.position.copy(BOOK_POS).add(new V3(.5, .2, 0)); scene.add(glow);
 const readLight = new T.PointLight(0xffd08a, .7, 7, 2); readLight.position.copy(BOOK_POS).add(new V3(.4, 1.8, 1)); scene.add(readLight);
 
@@ -1396,8 +1512,11 @@ function buildInterior() {
     }
   });
   const box = (w, hh, d, mat, x, y, z, par = room, us = 1.4) => {
-    const geo = new T.BoxGeometry(w, hh, d), uv = geo.attributes.uv, f = [[d, hh], [d, hh], [w, d], [w, d], [w, hh], [w, hh]];
-    for (let i = 0; i < 24; i++) { const s = f[(i / 4) | 0]; uv.setXY(i, uv.getX(i) * s[0] / us, uv.getY(i) * s[1] / us); }   // la textura no se estira
+    let geo;
+    if (mat.map) {
+      geo = new T.BoxGeometry(w, hh, d); const uv = geo.attributes.uv, f = [[d, hh], [d, hh], [w, d], [w, d], [w, hh], [w, hh]];
+      for (let i = 0; i < 24; i++) { const s = f[(i / 4) | 0]; uv.setXY(i, uv.getX(i) * s[0] / us, uv.getY(i) * s[1] / us); }   // la textura no se estira
+    } else { const mn = Math.min(w, hh, d); geo = rbox(w, hh, d, Math.min(.07, mn * .32), mn > .12 ? 2 : 1); }   // muebles y regalos con cantos suaves
     const m = new T.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; par.add(m); return m;
   };
   const wallM = new T.MeshStandardMaterial({ map: logTex, roughness: .85 });
@@ -1553,7 +1672,7 @@ function buildInterior() {
     m.rotation.y = -PI / 2; m.position.set(wx - 1.04, fy + 1.24, fzc + dz); room.add(m);
   });
   // guirnalda con foquitos sobre la repisa, velas y un cuadro
-  const gm = S(0x163d22), sph = new T.SphereGeometry(1, 8, 6);
+  const gm = S(0x163d22), sph = new T.SphereGeometry(1, 16, 12);
   for (let i = 0; i <= 34; i++) {
     const t = i / 34, z = fzc - 1.45 + t * 2.9, sag = Math.sin(t * PI * 3) ** 2 * .1;
     const m = new T.Mesh(sph, gm); m.scale.setScalar(.075); m.position.set(wx - 1.04, fy + 1.55 - sag, z); room.add(m);
@@ -1580,9 +1699,9 @@ function buildInterior() {
   picM.rotation.y = -PI / 2; picM.position.set(wx - .755, fy + 2.35, fzc); room.add(picM);
 
   /* árbol de Navidad en la esquina, lleno de regalos abajo */
-  const TX = cx - hx + 1.5, TZ = cz - hz + 1.5, TS = Math.min(1.05, (h - .7) / (pineNear.top + .4));
+  const TX = cx - hx + 1.5, TZ = cz - hz + 1.5, TS = Math.min(1.05, (h - .7) / (pineNear.top + .72));
   const tg = new T.Group(); tg.position.set(TX, fy, TZ); tg.scale.setScalar(TS); room.add(tg);
-  for (const [geo, mat] of pineParts(pineNear)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tg.add(m); }
+  for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tg.add(m); }
   let bi = 0;
   pineNear.tiers.forEach((tr, i) => {
     const n = Math.max(5, Math.round(tr.r * 8));
@@ -1594,12 +1713,12 @@ function buildInterior() {
     st.position.y = pineNear.top + .15; st.rotation.y = PI / 4; tg.add(st);
   }
   const tl = new T.PointLight(0xffb45a, 1.3, 8, 2); tl.position.set(TX + .9, fy + 1.5, TZ + .9); room.add(tl);
-  const skirt = new T.Mesh(new T.CircleGeometry(1.35, 40), S(0x9c1c28, { roughness: .95 })); skirt.rotation.x = -PI / 2; skirt.position.set(TX, fy + .01, TZ); skirt.receiveShadow = true; room.add(skirt);
+  const skirt = new T.Mesh(new T.CircleGeometry(1.35, 72), S(0x9c1c28, { roughness: .95 })); skirt.rotation.x = -PI / 2; skirt.position.set(TX, fy + .01, TZ); skirt.receiveShadow = true; room.add(skirt);
   // montón de regalos: cajas de colores con listón y moño, algunas encimadas; el más grande lleva una etiqueta
   {
     const pal = [[0xb3202c, 0xf0c64a], [0x1f5a35, 0xf2efe6], [0xf2efe6, 0xb3202c], [0x2f4f8f, 0xf0c64a], [0xd48a2a, 0x1f5a35], [0x7a2a6a, 0xf2efe6], [0xe78fb0, 0xffffff], [0x3f8f8a, 0xf0c64a]]
       .map(([a, b]) => [S(a, { roughness: .6 }), S(b, { roughness: .45 })]);
-    const bowG = new T.TorusGeometry(1, .3, 6, 14);
+    const bowG = new T.TorusGeometry(1, .3, 10, 24);
     const gift = (x, z, y0, s, k, ry) => {
       const gg = new T.Group(); gg.position.set(x, fy + y0, z); gg.rotation.y = ry; room.add(gg);
       const [m1, m2] = pal[k % pal.length], w = s, d = s * (.75 + hash(k, 3) * .45), hh = s * (.55 + hash(k, 5) * .5);
@@ -1818,6 +1937,7 @@ function buildInterior() {
     INSIDE.look = new V3(cx - .35, fy + 1.9, wz);
     INSIDE.gal = new V3(gx, fy + 1.95, wz);   // centro de la pared de fotos (en pantalla vertical se mira hacia acá)
   }
+  bake(room, INSIDE.gift.group, ...INSIDE.frames.map(f => f.group));   // el regalo se mueve y los cuadros se rearman con cada foto
   room.updateMatrixWorld(true);
 }
 
@@ -2273,7 +2393,7 @@ addEventListener('pointerdown', firstSound, true); addEventListener('keydown', f
 /* tamaño */
 function resize() {
   camera.aspect = innerWidth / innerHeight; camera.fov = vf(fovT); camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight);
-  rt.setSize(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K));
+  rt.setSize(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K)); mirrorOn = false;
   if (single() !== wasSingle) { wasSingle = single(); ui(); }
   if (state === 'intro' || state === 'closing') introCam(); else if (state === 'inside') insideCam(); else if (state === 'reading' || state === 'opening') readCam();
 }
@@ -2282,12 +2402,12 @@ let wasSingle = single();
 // si el equipo no alcanza a ir fluido, baja un poco la resolución (nunca por debajo de la de la pantalla)
 function setPR(p) {
   PR = p; renderer.setPixelRatio(p);
-  rt.setSize(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K));
+  rt.setSize(Math.round(innerWidth * PR * RT_K), Math.round(innerHeight * PR * RT_K)); mirrorOn = false;
   for (const u of SIZED) u.value = u.base * p;
 }
 const PERF = { t: 0, n: 0 };
 const lakeBox = new T.Frustum(), pvM = new T.Matrix4();
-let frameNo = 0;
+let frameNo = 0, mirrorOn = false, shadowLeft = 4, shState = '', shDoor = 0;
 
 /* estado tras recarga */
 function boot(d) {
@@ -2313,7 +2433,7 @@ function frame() {
   if (now > 5 && PR > PR_MIN + .01 && document.visibilityState === 'visible') {
     if (raw > .25) { PERF.t = PERF.n = 0; }   // tirón puntual (carga, pestaña oculta): no cuenta
     else if ((PERF.t += raw, ++PERF.n) && PERF.t > 2.5) {
-      if (PERF.n / PERF.t < 42) setPR(Math.max(PR_MIN, PR - .25));
+      if (PERF.n / PERF.t < 48) setPR(Math.max(PR_MIN, PR - .25));
       PERF.t = PERF.n = 0;
     }
   }
@@ -2369,7 +2489,7 @@ function frame() {
     moonParts.disc.material.opacity = 1 - cover * .35;
   }
   bulbs.forEach((m, i) => m.emissiveIntensity = .5 + .9 * Math.pow(.5 + .5 * Math.sin(now * 2.2 + i * 1.7), 2));
-  glow.material.opacity = state === 'intro' && !quest ? .55 + .35 * Math.sin(now * 2.4) : Math.max(0, glow.material.opacity - dt * 1.5);
+  glow.material.opacity = state === 'intro' && !quest ? (.26 + .16 * Math.sin(now * 2.4)) * smooth(9, 5, camera.position.distanceTo(glow.position)) : Math.max(0, glow.material.opacity - dt * 1.5);
   let alive = false;
   for (let i = 0; i < SN; i++) {
     if (sLife[i] <= 0) continue; alive = true;
@@ -2383,11 +2503,14 @@ function frame() {
     p.position.copy(chimTop).add(tmp.set(Math.sin(l * 5 + p.userData.o * 9) * .4 + l * 2.4, l * 8, -l * .8));
     p.scale.setScalar(.6 + l * 3.6); p.material.opacity = (1 - l) * .62 * smooth(0, .06, l);
   }
-  // sombras: solo cambian cuando algo se mueve (libro, puerta); el brazo del muñeco se refresca a menor ritmo
-  renderer.shadowMap.needsUpdate = tweens.length > 0 || frameNo++ % 3 === 0;
-  // el reflejo del lago solo se dibuja si el lago está en pantalla
+  // sombras: solo se recalculan mientras se mueve algo que las proyecta (el libro, una hoja, la puerta, el regalo) o al cambiar de escena
+  if (state === 'opening' || state === 'closing' || busy || letter === 1 || state !== shState || DOOR.pivot.rotation.y !== shDoor) shadowLeft = 3;
+  shState = state; shDoor = DOOR.pivot.rotation.y;
+  // el reflejo del lago solo se dibuja si el lago está en pantalla, y cuadro por medio (el agua ondula: no se nota)
   camera.updateMatrixWorld(); lakeBox.setFromProjectionMatrix(pvM.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  if (state !== 'reading' && !indoors && lakeBox.intersectsObject(lake)) {
+  const lakeSeen = state !== 'reading' && !indoors && lakeBox.intersectsObject(lake), drawMirror = lakeSeen && (!mirrorOn || frameNo % 2 === 0);
+  mirrorOn = lakeSeen; frameNo++;
+  if (drawMirror) {
     mirrorCam.position.copy(camera.position); mirrorCam.position.y = 2 * LAKE.y - camera.position.y;
     mirrorCam.up.set(0, 1, 0); mirrorCam.lookAt(camLook.x, 2 * LAKE.y - camLook.y, camLook.z);
     mirrorCam.projectionMatrix.copy(camera.projectionMatrix);
@@ -2398,6 +2521,7 @@ function frame() {
     renderer.clippingPlanes = []; renderer.setRenderTarget(null);
     lake.visible = true;
   }
+  if (shadowLeft > 0) { shadowLeft--; renderer.shadowMap.needsUpdate = true; }   // después del reflejo: esa cámara no ve los pinos cercanos y sus sombras se perderían
   renderer.render(scene, camera);
   galUpdate();
 }
