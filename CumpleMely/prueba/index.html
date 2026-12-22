@@ -373,7 +373,7 @@ scene.add(aurora(260, 35, 90, 1.3, 2.4, 0x4dff8a, 0x9a6bff, 9.1, 25, -15));
 
 /* terreno: nieve + montañas (suave, más detalle cerca del lago) */
 {
-  const S = MOBILE ? 320 : 440, geo = new T.PlaneGeometry(2, 2, S, S);
+  const S = MOBILE ? 300 : 380, geo = new T.PlaneGeometry(2, 2, S, S);
   geo.rotateX(-PI / 2);
   const p = geo.attributes.position, remap = u => Math.sign(u) * 360 * (.17 * Math.abs(u) + .83 * Math.pow(Math.abs(u), 5));
   for (let i = 0; i < p.count; i++) {
@@ -596,11 +596,11 @@ function pineSet(seg, TN, HS) {
     }));
   }
   parts.push(tint(new T.CylinderGeometry(.07, .17, 1.2, 10).translate(0, .6, 0), () => [.06, .028, .015]));
-  parts.push(tint(new T.ConeGeometry(.055, .5, 12).translate(0, Ht - .07, 0), () => [.8, .86, .97]));
-  return { geo: join(parts), tiers, top: Ht + .3 };
+  parts.push(tint(new T.ConeGeometry(.05, .24, 10).translate(0, Ht - .19, 0), () => [.8, .86, .97]));
+  return { geo: join(parts), tiers, top: Ht - .02 };
 }
-// tres versiones del mismo pino: el decorado (de cerca), los cercanos y los del fondo
-const pineHero = pineSet(144, 9, 8), pineNear = pineSet(54, 9, 4), pineFar = pineSet(MOBILE ? 18 : 27, 6, 3);
+// cuatro versiones del mismo pino, cada vez más livianas: el decorado (de cerca), los cercanos, los medianos y los del fondo
+const pineHero = pineSet(144, 9, 8), pineNear = pineSet(45, 9, 3), pineMid = pineSet(27, 6, 3), pineFar = pineSet(18, 6, 2);
 const pineMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: T.DoubleSide });
 const pineParts = set => [[set.geo, pineMat, null]];
 /* árbol de copa redonda: tronco con ramas, copa de bultos y hojitas sueltas, con nieve arriba */
@@ -615,7 +615,7 @@ function roundSet(seed) {
   const blobs = [[0, 2.65, 0, 1.15]];
   for (let b = 0; b < 6; b++) { const a = b / 6 * 2 * PI + R(b, 2); blobs.push([Math.cos(a) * .85, 2.2 + R(b, 3) * .9, Math.sin(a) * .85, .62 + R(b, 4) * .35]); }
   blobs.forEach(([bx, by, bz, br], q) => {
-    const g = new T.SphereGeometry(br, 18, 12), p = g.attributes.position;
+    const g = new T.SphereGeometry(br, 14, 9), p = g.attributes.position;
     for (let j = 0; j < p.count; j++) {
       const x = p.getX(j), y = p.getY(j), z = p.getZ(j), s = .86 + .28 * noise(x * 2.3 + seed * 5 + q + 20, z * 2.3 + y * 1.7 + 20);
       p.setXYZ(j, x * s + bx, y * s * .88 + by, z * s + bz);
@@ -648,9 +648,10 @@ const pathDist = (x, z) => { let m = 1e9; for (const q of PATH_PTS) m = Math.min
 const freeSpot = (x, z, y) => !(y > 18 || y < LAKE.y + .4
   || Math.hypot((x - LAKE.x) / LAKE.rx, (z - LAKE.z) / LAKE.rz) < 1.18 || Math.hypot(x - 7, z + 8.5) < 7 || Math.hypot(x - TREE_POS.x, z - TREE_POS.z) < 4.5
   || Math.hypot(x - VILLAGE.x, z - VILLAGE.z) < VILLAGE.r + 2 || Math.hypot(x - SNOWMAN.x, z - SNOWMAN.z) < 2.5
-  || (z < BOOK_POS.z - 3 && z > LAKE.z && Math.abs(x) < 9) || pathDist(x, z) < 1.6);
+  || (z < BOOK_POS.z - 3 && z > LAKE.z && Math.abs(x) < 9) || pathDist(x, z) < 1.6
+  || (z > BOOK_POS.z && z < BOOK_POS.z + 28 && Math.abs(x - BOOK_POS.x - .6) < 3.4));   // por aquí entra volando la cámara: sin árboles en medio
 {
-  const near = [], far = [], rnd = [[], []];
+  const near = [], far = [], rnd = [[], []], away = s => Math.hypot(s[0] - BOOK_POS.x, s[2] - BOOK_POS.z);
   for (let i = 0; i < 3000 && near.length + far.length < 440; i++) {
     const a = Math.random() * 2 * PI, r = 7 + Math.pow(Math.random(), .9) * 85;
     const x = BOOK_POS.x + Math.cos(a) * r, z = BOOK_POS.z + Math.sin(a) * r, y = groundH(x, z);
@@ -670,10 +671,10 @@ const freeSpot = (x, z, y) => !(y > 18 || y < LAKE.y + .4
     far.push([x, groundH(x, z) - .12, z, .8 + hash(i, 79) * 1.1]);
   }
   camera.layers.enable(1);   // el reflejo del lago se salta los pinos cercanos (capa 1)
-  [[pineNear, near], [pineFar, far]].forEach(([set, spots], k) => scatter(set.geo, pineMat, spots.map(s => {
+  [[pineNear, near], [pineMid, far.filter(s => away(s) < 42)], [pineFar, far.filter(s => away(s) >= 42)]].forEach(([set, spots], k) => scatter(set.geo, pineMat, spots.map(s => {
     dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = hash(s[0], s[2]) * 6.28;
     dummy.scale.set(s[3], s[3] * (1 + hash(s[2], s[0]) * .3), s[3]); dummy.updateMatrix(); return dummy.matrix.clone();
-  }), k ? 36 : 14, im => { im.castShadow = k === 0; im.receiveShadow = true; if (k === 0) im.layers.set(1); }));
+  }), [10, 22, 30][k], im => { im.castShadow = k === 0; im.receiveShadow = true; if (k === 0) im.layers.set(1); }));
 }
 
 /* árbol de navidad decorado */
@@ -1696,7 +1697,7 @@ function buildInterior() {
   picM.rotation.y = -PI / 2; picM.position.set(wx - .755, fy + 2.35, fzc); room.add(picM);
 
   /* árbol de Navidad en la esquina, lleno de regalos abajo */
-  const TX = cx - hx + 1.5, TZ = cz - hz + 1.5, TS = Math.min(1.05, (h - .7) / (pineNear.top + .4));
+  const TX = cx - hx + 1.5, TZ = cz - hz + 1.5, TS = Math.min(1.05, (h - .7) / (pineNear.top + .72));
   const tg = new T.Group(); tg.position.set(TX, fy, TZ); tg.scale.setScalar(TS); room.add(tg);
   for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tg.add(m); }
   let bi = 0;
@@ -2486,7 +2487,7 @@ function frame() {
     moonParts.disc.material.opacity = 1 - cover * .35;
   }
   bulbs.forEach((m, i) => m.emissiveIntensity = .5 + .9 * Math.pow(.5 + .5 * Math.sin(now * 2.2 + i * 1.7), 2));
-  glow.material.opacity = state === 'intro' && !quest ? .55 + .35 * Math.sin(now * 2.4) : Math.max(0, glow.material.opacity - dt * 1.5);
+  glow.material.opacity = state === 'intro' && !quest ? (.26 + .16 * Math.sin(now * 2.4)) * smooth(9, 5, camera.position.distanceTo(glow.position)) : Math.max(0, glow.material.opacity - dt * 1.5);
   let alive = false;
   for (let i = 0; i < SN; i++) {
     if (sLife[i] <= 0) continue; alive = true;
