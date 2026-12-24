@@ -120,6 +120,8 @@ const FOTOS = [
 ];
 // carpetas donde se buscan (la última es la que crea Windows al "Extraer todo" el zip en Descargas)
 const FOTO_DIRS = ['fotos/', '', 'WhatsApp Unknown 2026-12-17 at 3.29.59 PM/', '../WhatsApp Unknown 2026-12-17 at 3.29.59 PM/'];
+// modelos hechos en Blender (junto a esta página). Solo cargan en internet; si faltan, se usan los árboles hechos con código
+const MODELOS = { arbol: 'arbol_navidad.glb', pinos: 'pinos_invierno.glb' };
 // la carta que sale del regalo "Para Mely" en la cabaña: cada línea es un párrafo; *así* se escribe en cursiva
 const CARTA = {
   saludo: 'Hola, Mely:',
@@ -207,7 +209,14 @@ function groundH(x, z) {
   return lerp(h, LAKE.y - 2.4, smooth(1.12, .82, e));
 }
 
-/* ---------- fuentes ---------- */
+/* ---------- modelos y fuentes (se piden a la vez) ---------- */
+const modelsReady = (async () => {
+  if (!/^http/.test(location.protocol)) return {};   // abierta como archivo, el navegador no deja leer modelos
+  if (!T.GLTFLoader) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js'; s.onload = ok; s.onerror = no; document.head.append(s); });
+  const get = u => new Promise(ok => new T.GLTFLoader().load(encodeURI(u), g => ok(g.scene), undefined, () => ok(null)));
+  const [arbol, pinos] = await Promise.all([get(MODELOS.arbol), get(MODELOS.pinos)]);
+  return { arbol, pinos };
+})().catch(() => ({}));
 await Promise.race([
   Promise.all([
     document.fonts.load('700 60px "Mountains of Christmas"'),
@@ -216,6 +225,7 @@ await Promise.race([
   ]).catch(() => {}),
   new Promise(r => setTimeout(r, 3500))
 ]);
+const MOD = await Promise.race([modelsReady, new Promise(r => setTimeout(() => r({}), 12000))]);   // con internet muy lento no espera más: sigue con los de código
 
 /* ---------- renderer / escena ---------- */
 // una luz que no llega a un punto no se calcula ahí (antes se calculaba igual y sumaba cero): se ve idéntico y pesa mucho menos
@@ -232,6 +242,15 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = T.PCFSoftShadowMap;
 renderer.shadowMap.autoUpdate = false;   // las sombras solo se recalculan cuando algo se mueve (ver el bucle)
 const ANI = renderer.capabilities.getMaxAnisotropy();
+const GLINT = [];   // dorados del árbol, que titilan como lucecitas
+for (const k of ['arbol', 'pinos']) MOD[k] && MOD[k].traverse(o => {
+  if (!o.isMesh) return; const m = o.material; o.castShadow = o.receiveShadow = true;
+  for (const t of [m.map, m.normalMap]) if (t) t.anisotropy = Math.min(4, ANI);
+  if (k === 'pinos') { m.roughness = .88; if (MOBILE) m.normalMap = null; }   // el bosque, mate y liviano
+  else if (m.name === 'dorado' && !GLINT.includes(m)) GLINT.push(m);
+});
+// el árbol decorado: copia del modelo a la altura del árbol hecho con código (o null si no cargó)
+const xmasTree = () => { if (!MOD.arbol) return null; const g = MOD.arbol.clone(true); g.scale.setScalar(1.51); return g; };
 
 const scene = new T.Scene();
 scene.fog = new T.FogExp2(0x1d1b42, 0.0058);
@@ -567,7 +586,7 @@ function mergeGeos(list) {
 }
 const paint = (g, fn) => { g = g.index ? g.toNonIndexed() : g; const p = g.attributes.position, col = new Float32Array(p.count * 3); for (let i = 0; i < p.count; i++) col.set(fn(p.getX(i), p.getY(i), p.getZ(i), i), i * 3); g.setAttribute('color', new T.BufferAttribute(col, 3)); return g; };
 /* pino estilizado: pisos de ramas redondeadas que caen suaves, con nieve sobre cada piso (seg = lados, TN = pisos, HS = anillos por piso) */
-function pineSet(seg, TN, HS) {
+function pineSet(seg, TN, HS, snowy = 0) {
   const parts = [], tiers = [], Ht = 3.9, B = 9;
   // colores de vértice van en espacio lineal: se convierten para que el verde salga profundo y no deslavado
   const C = h => new T.Color(h).convertSRGBToLinear(), dark = C(0x0b2a1c), mid = C(0x16472f), light = C(0x2f7a4c), snowC = C(0xeef3ff), c = new T.Color();
@@ -593,7 +612,7 @@ function pineSet(seg, TN, HS) {
     parts.push(tint(g, (x, y, z, j) => {
       const v = Math.floor(j / (seg + 1)) / HS, lobe = lobeOf(j % (seg + 1) % seg), n = noise(x * 3.1 + i * 5.3 + 40, z * 3.1 + 40);
       c.copy(dark).lerp(mid, smooth(.3, .85, v)).lerp(light, smooth(.7, 1, v) * (.3 + .5 * n)).multiplyScalar(.72 + .28 * lobe);
-      c.lerp(snowC, smooth(.82, .5, v + (n - .5) * .75) * .95);
+      c.lerp(snowC, smooth(.82 + snowy, .5 + snowy, v + (n - .5) * .75) * .95);
       return [c.r, c.g, c.b];
     }));
   }
@@ -602,7 +621,7 @@ function pineSet(seg, TN, HS) {
   return { geo: join(parts), tiers, top: Ht - .02 };
 }
 // cuatro versiones del mismo pino, cada vez más livianas: el decorado (de cerca), los cercanos, los medianos y los del fondo
-const pineHero = pineSet(144, 9, 8), pineNear = pineSet(45, 9, 3), pineMid = pineSet(27, 6, 3), pineFar = pineSet(18, 6, 2);
+const pineHero = pineSet(144, 9, 8), pineNear = pineSet(45, 9, 3), pineMid = pineSet(27, 6, 3), pineFar = pineSet(18, 6, 2, MOD.pinos ? .1 : 0);
 const pineMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: .9, side: T.DoubleSide });
 const pineParts = set => [[set.geo, pineMat, null]];
 /* árbol de copa redonda: tronco con ramas, copa de bultos y hojitas sueltas, con nieve arriba */
@@ -623,7 +642,7 @@ function roundSet(seed) {
       p.setXYZ(j, x * s + bx, y * s * .88 + by, z * s + bz);
     }
     parts.push(tint(g, (x, y, z) => {   // copa esponjosa: verdes que se mezclan y nieve que se difumina arriba
-      const ny = (y - by) / br, n = noise(x * 3.4 + q + 30, z * 3.4 + y * 2.6 + 30), m = noise(x * 1.7 + 60, y * 1.7 + z + 60), sn = smooth(.42, .72, ny + (n - .5) * .5), a = greens[3], b = greens[2];
+      const ny = (y - by) / br, n = noise(x * 3.4 + q + 30, z * 3.4 + y * 2.6 + 30), m = noise(x * 1.7 + 60, y * 1.7 + z + 60), sn = MOD.pinos ? smooth(.02, .26, ny + (n - .5) * .5) : smooth(.42, .72, ny + (n - .5) * .5), a = greens[3], b = greens[2];
       return [0, 1, 2].map(k => lerp(lerp(a[k], b[k], clamp(n * .8 + m * .5 - .2, 0, 1)), snowC[k], sn));
     }));
   });
@@ -673,7 +692,21 @@ const freeSpot = (x, z, y) => !(y > 18 || y < LAKE.y + .4
     far.push([x, groundH(x, z) - .12, z, .8 + hash(i, 79) * 1.1]);
   }
   camera.layers.enable(1);   // el reflejo del lago se salta los pinos cercanos (capa 1)
-  [[pineNear, near], [pineMid, far.filter(s => away(s) < 42)], [pineFar, far.filter(s => away(s) >= 42)]].forEach(([set, spots], k) => scatter(set.geo, pineMat, spots.map(s => {
+  const mid = far.filter(s => away(s) < 42);
+  if (MOD.pinos) {
+    // los tres pinos modelados: el alto para los grandes, el mediano y el pequeño para los demás
+    ['pino_alto', 'pino_mediano', 'pino_pequeno'].forEach((name, q) => {
+      const parts = []; let top = .1; MOD.pinos.traverse(o => { if (o.isMesh && o.name.startsWith(name)) { parts.push(o); o.geometry.computeBoundingBox(); top = Math.max(top, o.geometry.boundingBox.max.y); } });
+      [near, mid].forEach((spots, k) => {
+        const mats = spots.filter(s => (s[3] > 1.45 ? 0 : s[3] > 1.05 ? 1 : 2) === q).map(s => {
+          const z = 3.75 * s[3] / top; dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = hash(s[0], s[2]) * 6.28;
+          dummy.scale.set(z, z * (.94 + hash(s[2], s[0]) * .2), z); dummy.updateMatrix(); return dummy.matrix.clone();
+        });
+        if (mats.length) for (const o of parts) scatter(o.geometry, o.material, mats, /madera/.test(o.material.name) ? 90 : k ? 30 : 17, im => { im.castShadow = k === 0; im.receiveShadow = true; if (k === 0) im.layers.set(1); });
+      });
+    });
+  }
+  [[pineNear, MOD.pinos ? [] : near], [pineMid, MOD.pinos ? [] : mid], [pineFar, far.filter(s => away(s) >= 42)]].forEach(([set, spots], k) => scatter(set.geo, pineMat, spots.map(s => {
     dummy.position.set(s[0], s[1], s[2]); dummy.rotation.y = hash(s[0], s[2]) * 6.28;
     dummy.scale.set(s[3], s[3] * (1 + hash(s[2], s[0]) * .3), s[3]); dummy.updateMatrix(); return dummy.matrix.clone();
   }), [10, 22, 30][k], im => { im.castShadow = k === 0; im.receiveShadow = true; if (k === 0) im.layers.set(1); }));
@@ -683,11 +716,12 @@ const freeSpot = (x, z, y) => !(y > 18 || y < LAKE.y + .4
 const bulbs = [0xff3b4e, 0xffd35a, 0x4fd2ff, 0xff8cf0].map(c => new T.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1 }));
 {
   const tree = new T.Group(); tree.position.copy(TREE_POS); tree.scale.setScalar(2.1);
-  for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tree.add(m); }
+  const own = xmasTree(); if (own) tree.add(own);
+  else for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tree.add(m); }
   const bg = new T.SphereGeometry(.05, 16, 12);
-  // bolitas colgando del borde de cada piso
+  // bolitas colgando del borde de cada piso (el modelo ya trae las suyas)
   let bi = 0;
-  pineNear.tiers.forEach((tr, i) => {
+  if (!own) pineNear.tiers.forEach((tr, i) => {
     const n = Math.max(4, Math.round(tr.r * 7));
     for (let k = 0; k < n; k++, bi++) {
       const a = k / n * 2 * PI + i * .7, rr = tr.r * .93;
@@ -696,7 +730,7 @@ const bulbs = [0xff3b4e, 0xffd35a, 0x4fd2ff, 0xff8cf0].map(c => new T.MeshStanda
   });
   const sh = new T.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? .1 : .24, a = i / 10 * 2 * PI + PI / 2; i ? sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) : sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
   const star = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: .06, bevelEnabled: false }).translate(0, 0, -.03), new T.MeshStandardMaterial({ color: 0xffd76a, emissive: 0xffc23a, emissiveIntensity: 1.6 }));
-  star.position.y = pineNear.top + .1; tree.add(star);
+  star.position.y = pineNear.top + .1; if (!own) tree.add(star);
   const pl = new T.PointLight(0xffb45a, 1.3, 9, 2); pl.position.set(0, 1.8, .6); tree.add(pl);
   scene.add(tree); bake(tree);
 }
@@ -1701,13 +1735,14 @@ function buildInterior() {
   /* árbol de Navidad en la esquina, lleno de regalos abajo */
   const TX = cx - hx + 1.5, TZ = cz - hz + 1.5, TS = Math.min(1.05, (h - .7) / (pineNear.top + .72));
   const tg = new T.Group(); tg.position.set(TX, fy, TZ); tg.scale.setScalar(TS); room.add(tg);
-  for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tg.add(m); }
+  const own = xmasTree(); if (own) { own.rotation.y = .5; tg.add(own); }
+  else for (const [geo, mat] of pineParts(pineHero)) { const m = new T.Mesh(geo, mat); m.castShadow = m.receiveShadow = true; tg.add(m); }
   let bi = 0;
-  pineNear.tiers.forEach((tr, i) => {
+  if (!own) pineNear.tiers.forEach((tr, i) => {
     const n = Math.max(5, Math.round(tr.r * 8));
     for (let k = 0; k < n; k++, bi++) { const a = k / n * 2 * PI + i * .7, m = new T.Mesh(sph, bulbs[bi % 4]); m.scale.setScalar(.07); m.position.set(Math.cos(a) * tr.r * .93, tr.y - .03 - (k % 2) * .07, Math.sin(a) * tr.r * .93); tg.add(m); }
   });
-  {
+  if (!own) {
     const sh = new T.Shape(); for (let i = 0; i < 10; i++) { const r = i % 2 ? .1 : .24, a = i / 10 * 2 * PI + PI / 2; i ? sh.lineTo(Math.cos(a) * r, Math.sin(a) * r) : sh.moveTo(Math.cos(a) * r, Math.sin(a) * r); }
     const st = new T.Mesh(new T.ExtrudeGeometry(sh, { depth: .06, bevelEnabled: false }).translate(0, 0, -.03), S(0xffd76a, { emissive: 0xffc23a, emissiveIntensity: 1.8 }));
     st.position.y = pineNear.top + .15; st.rotation.y = PI / 4; tg.add(st);
@@ -2488,6 +2523,7 @@ function frame() {
     }
     moonParts.disc.material.opacity = 1 - cover * .35;
   }
+  for (const m of GLINT) m.emissiveIntensity = 2 + 1.1 * Math.sin(now * 2.2);
   bulbs.forEach((m, i) => m.emissiveIntensity = .5 + .9 * Math.pow(.5 + .5 * Math.sin(now * 2.2 + i * 1.7), 2));
   glow.material.opacity = state === 'intro' && !quest ? (.26 + .16 * Math.sin(now * 2.4)) * smooth(9, 5, camera.position.distanceTo(glow.position)) : Math.max(0, glow.material.opacity - dt * 1.5);
   let alive = false;

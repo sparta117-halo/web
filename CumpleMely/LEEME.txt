@@ -19,6 +19,10 @@ Fotos:
   Las tres primeras van en los cuadros grandes. Para agregar más, escribe su nombre
   al inicio del código, en la lista FOTOS ("Personaliza aquí"); ocupan los cuadros chicos.
 
+Modelos 3D:
+  arbol_navidad.glb y pinos_invierno.glb van junto a index.html. Solo cargan en la página
+  publicada en internet; si faltan, se usan los árboles hechos con código.
+
 Música:
   Pon junto a index.html las dos canciones, con su nombre corto o con el original:
     snowman.mp3        o  Sia - Snowman [Official Video].mp3.mpeg
